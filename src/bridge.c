@@ -99,10 +99,36 @@ static EOS_EResult transmit(const void *packet, unsigned n, int heartbeat)
     return EOS_P2P_SendPacket(p2p, &options);
 }
 
+static int accept_friend(void)
+{
+    EOS_P2P_AcceptConnectionOptions options = {EOS_P2P_ACCEPTCONNECTION_API_LATEST, local, peer, &socket_id};
+    return check("Accept friend", EOS_P2P_AcceptConnection(p2p, &options));
+}
+
+static void EOS_CALL requested(const EOS_P2P_OnIncomingConnectionRequestInfo *info)
+{
+    if (info->LocalUserId == local && info->RemoteUserId == peer && info->SocketId &&
+        !strcmp(info->SocketId->SocketName, socket_id.SocketName) && accept_friend())
+        puts("Accepted friend request");
+}
+
+static void EOS_CALL closed(const EOS_P2P_OnRemoteConnectionClosedInfo *info)
+{
+    if (info->LocalUserId == local && info->RemoteUserId == peer)
+        printf("EOS peer closed: %d\n", (int)info->Reason);
+}
+
 static int pair(Tunnel *t, unsigned side)
 {
-    EOS_P2P_AcceptConnectionOptions accept = {EOS_P2P_ACCEPTCONNECTION_API_LATEST, local, peer, &socket_id};
-    if (!check("Accept friend", EOS_P2P_AcceptConnection(p2p, &accept))) return 0;
+    EOS_P2P_AddNotifyPeerConnectionRequestOptions req = {EOS_P2P_ADDNOTIFYPEERCONNECTIONREQUEST_API_LATEST, local, &socket_id};
+    EOS_P2P_AddNotifyPeerConnectionClosedOptions end = {EOS_P2P_ADDNOTIFYPEERCONNECTIONCLOSED_API_LATEST, local, &socket_id};
+    EOS_NotificationId req_id = EOS_P2P_AddNotifyPeerConnectionRequest(p2p, &req, NULL, requested);
+    EOS_NotificationId end_id = EOS_P2P_AddNotifyPeerConnectionClosed(p2p, &end, NULL, closed);
+    if (!req_id || !end_id) {
+        fputs("EOS listener unavailable\n", stderr);
+        failed = 1;
+    }
+    if (!failed) accept_friend();
     EOS_P2P_ReceivePacketOptions receive = { .ApiVersion = EOS_P2P_RECEIVEPACKET_API_LATEST,
         .LocalUserId = local, .MaxDataSizeBytes = EOS_P2P_MAX_PACKET_SIZE };
     uint8_t hello[] = {'S','R','2',1,(uint8_t)side};
@@ -169,6 +195,8 @@ static int pair(Tunnel *t, unsigned side)
         }
         Sleep(2);
     }
+    if (req_id) EOS_P2P_RemoveNotifyPeerConnectionRequest(p2p, req_id);
+    if (end_id) EOS_P2P_RemoveNotifyPeerConnectionClosed(p2p, end_id);
     EOS_P2P_CloseConnectionOptions close = {EOS_P2P_CLOSECONNECTION_API_LATEST, local, peer, &socket_id};
     EOS_P2P_CloseConnection(p2p, &close);
     return !failed;

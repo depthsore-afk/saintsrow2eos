@@ -125,7 +125,18 @@ static void notice(const char *s)
     } else if (strstr(s,"Peer connected.")) {
         status(active==HOST?L"Друг подключён. Откройте совместную кампанию и создайте игру по локальной сети.":
             L"Соединение установлено. Откройте совместную кампанию и найдите игру друга по локальной сети.");
-    } else if (strstr(s,"Waiting for friend") || strstr(s,"SR2 EOS adapter:")) status(L"Ожидаем друга. На втором ПК выберите противоположную роль.");
+    } else if (strstr(s,"SR2 EOS adapter:")) status(L"Запрос отправляется. Ожидаем ответ второго ПК…");
+    else if (!strcmp(s,"Accepted friend request")) status(L"Запрос друга принят. Ожидаем первый пакет…");
+    else if (!strcmp(s,"EOS listener unavailable")) {
+        had_error=TRUE;
+        status(L"EOS: не удалось включить приём входящих запросов.");
+    } else if (!strncmp(s,"EOS peer closed: ",17)) {
+        wchar_t message[160];
+        int reason=0;
+        sscanf(s+17,"%d",&reason);
+        swprintf(message,160,L"EOS закрыл попытку соединения (код %d). Ожидаем повторного подключения.",reason);
+        status(message);
+    }
     else if (strstr(s,"Lost peer heartbeat")) status(L"Связь прервалась. Ожидаем повторного подключения…");
     else if (*s && !strstr(s,"LAN packets sent")) {
         had_error=TRUE;
