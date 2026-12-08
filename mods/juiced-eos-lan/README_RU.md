@@ -15,3 +15,5 @@
 Исходники мода находятся в mods/juiced-eos-lan репозитория. Сборка для x86: zig cc -target x86-windows-gnu -O2 -shared -s discovery.c -liphlpapi -lws2_32 -o SR2-EOS-LAN.asi
 
 Загрузчик — Ultimate ASI Loader, https://github.com/ThirteenAG/Ultimate-ASI-Loader . Лицензия приложена в optional-loader.
+
+Если список игр у гостя показывает другой IPv4 хозяина, откройте SR2-EOS-LAN.ini из архива, укажите этот адрес в ServerAddress и положите файл рядом с SR2_pc.exe на гостевом ПК. Перезапустите игру. Мод перенаправляет совпадающие адресные отправки UDP через игровой sendto на хозяина туннеля, сохраняя порт. Пустое значение выключает подстановку.

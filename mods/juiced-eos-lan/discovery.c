@@ -16,7 +16,8 @@ static MIB_IPADDRTABLE *interfaces;
 
 /* Only categories and Winsock result codes are written. No payloads or addresses. */
 static HANDLE report=INVALID_HANDLE_VALUE;
-static LONG seen[4][2];
+static DWORD advertised_host;
+static LONG seen[5][2];
 
 static void note(const char *text)
 {
@@ -50,17 +51,17 @@ static int WSAAPI lan_send(SOCKET s,const char *buf,int len,int flags,const stru
 {
     int entry_error=WSAGetLastError();
     struct sockaddr_in dst;
-    enum { OTHER, PEER, DISCOVERY, PRIVATE_LAN } kind=OTHER;
+    enum { OTHER, PEER, DISCOVERY, PRIVATE_LAN, ADVERTISED } kind=OTHER;
     if (to && size == sizeof dst && to->sa_family == AF_INET) {
         dst=*(const struct sockaddr_in *)to;
         DWORD address=ntohl(dst.sin_addr.s_addr);
         if (address==peer_ip) kind=PEER;
-        else if (is_broadcast(address)) {
+        else if ((advertised_host && address==advertised_host) || is_broadcast(address)) {
             int type, optlen=sizeof type;
             if (getsockopt(s,SOL_SOCKET,SO_TYPE,(char *)&type,&optlen)==0 && type==SOCK_DGRAM) {
                 dst.sin_addr.s_addr=htonl(peer_ip);
                 to=(const struct sockaddr *)&dst;
-                kind=DISCOVERY;
+                kind=advertised_host && address==advertised_host ? ADVERTISED : DISCOVERY;
             }
         } else if ((address>>24)==10 || (address>>20)==0xac1 || (address>>16)==0xc0a8)
             kind=PRIVATE_LAN;
@@ -69,7 +70,7 @@ static int WSAAPI lan_send(SOCKET s,const char *buf,int len,int flags,const stru
     int result=game_send(s,buf,len,flags,to,size);
     int error=WSAGetLastError();
     if (InterlockedCompareExchange(&seen[kind][result==SOCKET_ERROR],1,0)==0) {
-        const char *names[]={"other","tunnel peer","discovery to peer","other private LAN"};
+        const char *names[]={"other","tunnel peer","discovery to peer","other private LAN","configured host to peer"};
         char msg[100];
         snprintf(msg,sizeof msg,"sendto: %s; Winsock result=%d\r\n",names[kind],result==SOCKET_ERROR?error:0);
         note(msg);
@@ -101,6 +102,24 @@ __declspec(dllexport) void InitializeASI(void)
     }
     FreeMibTable(ips);
     if (!peer_ip) { note("tunnel address missing\r\n"); return; }
+
+    /* Optional alias on the joining PC, beside the game executable. */
+    if (peer_ip==0x0acb4801u) {
+        const wchar_t filename[]=L"SR2-EOS-LAN.ini";
+        if ((size_t)(base_name+1-exe)+sizeof filename/sizeof *filename<=MAX_PATH) {
+            wcscpy(base_name+1,filename);
+            wchar_t value[32];
+            IN_ADDR parsed;
+            if (GetPrivateProfileStringW(L"LAN",L"ServerAddress",L"",value,32,exe) &&
+                InetPtonW(AF_INET,value,&parsed)==1) {
+                DWORD ip=ntohl(parsed.s_addr);
+                if (ip && (ip>>24)!=127 && (ip>>24)<224 && !tunnel_peer(ip)) {
+                    advertised_host=ip;
+                    note("server alias enabled on guest\r\n");
+                }
+            }
+        }
+    }
 
     BYTE *base=(BYTE *)GetModuleHandleW(NULL);
     IMAGE_DOS_HEADER *dos=(IMAGE_DOS_HEADER *)base;
