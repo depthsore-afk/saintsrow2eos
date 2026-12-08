@@ -1,0 +1,17 @@
+#define MAIN 100
+#define SETTINGS 101
+#define TITLE 110
+#define SELF 111
+#define FETCH 112
+#define COPY_ID 113
+#define FRIEND 114
+#define HOST 115
+#define JOIN 116
+#define STATUS 117
+#define STOP 118
+#define CONFIG 119
+#define PRODUCT 130
+#define SANDBOX 131
+#define DEPLOYMENT 132
+#define CLIENT 133
+#define SECRET 134

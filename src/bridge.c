@@ -74,8 +74,15 @@ static void EOS_CALL expiring(const EOS_Connect_AuthExpirationCallbackInfo *info
     if (info->LocalUserId == local && !login_deadline) login();
 }
 
+static HANDLE ui_input;
+
 static void tick(void)
 {
+    if (ui_input) {
+        DWORD available;
+        if (!PeekNamedPipe(ui_input, NULL, 0, NULL, &available, NULL) || available)
+            InterlockedExchange(&stopping, 1);
+    }
     EOS_Platform_Tick(platform);
     if (login_deadline && GetTickCount64() > login_deadline) {
         fputs("EOS authentication timed out. Check deployment and connectivity.\n", stderr);
@@ -169,6 +176,12 @@ static int pair(Tunnel *t, unsigned side)
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "--gui")) {
+        ui_input = GetStdHandle(STD_INPUT_HANDLE);
+        setvbuf(stdout, NULL, _IONBF, 0);
+        ++argv;
+        --argc;
+    }
     int id_only = argc == 2 && !strcmp(argv[1], "id");
     unsigned side = 0;
     if (argc == 3 && !strcmp(argv[1], "host")) side = 1;

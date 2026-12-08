@@ -2,10 +2,16 @@
 
 Run one copy on each PC. The companion signs each machine into Epic Online Services Connect with a device ID, pairs the two product user IDs over EOS P2P, and carries IPv4 LAN traffic through a temporary Wintun adapter. Saints Row 2 still hosts and joins through its LAN co-op menu. The companion runs alongside the Steam or GOG game and Juiced Patch. Both players need compatible game content and mods.
 
+## Russian Windows interface
+
+[Download the Windows x64 package](https://raw.githubusercontent.com/depthsore-afk/saintsrow2eos/main/SR2-EOS-Companion.zip) · [Инструкция на русском](README_RU.md)
+
+Extract the ZIP and run **SR2-Companion.exe**. Keep the existing eos.ini and Epic runtime DLL in the same folder when upgrading. On a fresh installation, the settings dialog creates eos.ini. To configure the CLI manually, copy eos.example.ini to eos.ini first.
+
 ## One-time setup
 
 1. One player creates an EOS product in the [Epic Developer Portal](https://dev.epicgames.com/portal/). Use the same product, sandbox and deployment on both PCs. Under Product Settings, configure a **game client** and a non-trusted client policy with access to Connect device-ID authentication, user creation and P2P. Use a deployment available to this client. [Client policies](https://dev.epicgames.com/docs/epic-online-services/eos-client-credentials)
-2. Enter that product's ProductId, SandboxId, DeploymentId, ClientId and ClientSecret into the supplied eos.ini on each PC. Use the game client's credentials. Keep admin or trusted-server credentials out of this file.
+2. Enter that product's ProductId, SandboxId, DeploymentId, ClientId and ClientSecret into eos.ini on each PC. Use the game client's credentials. Keep admin or trusted-server credentials out of this file.
 3. Download Epic’s **EOS SDK for C** from the [developer portal](https://dev.epicgames.com/portal/). Copy SDK/Bin/EOSSDK-Win64-Shipping.dll into the extracted companion folder on each PC. This build uses SDK 1.20.1.2 headers. The ZIP includes the x64 Wintun runtime and the companion executable. Keep this folder outside the game directory.
 4. Open an administrator PowerShell window using your own Windows account. Change to the companion folder on each PC and run the following command. Exchange the printed **player IDs** privately. These are EOS product user IDs generated for this product and Windows user.
 
@@ -43,3 +49,11 @@ In an x64 Native Tools Command Prompt for Visual Studio 2022, set EOS_SDK to Epi
     cl /nologo /std:c11 /O2 /W4 /I"%EOS_SDK%\Include" /I"%WINTUN_INCLUDE%" bridge.c tunnel.c /Fe:sr2-eos.exe /link /LIBPATH:"%EOS_SDK%\Lib" EOSSDK-Win64-Shipping.lib iphlpapi.lib ws2_32.lib
 
 Build packet-test.c separately with a C11 compiler and run it to verify the packet filter. Wintun's binary license is included. This is an independent companion.
+
+
+To rebuild the graphical launcher with Visual Studio, open an x64 Native Tools Command Prompt in src/ui and run:
+
+    rc /c65001 app.rc
+    cl /utf-8 /std:c11 /O2 /W4 ui.c app.res /Fe:SR2-Companion.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO user32.lib gdi32.lib comctl32.lib
+
+The resource embeds the elevation and visual styles manifest. Ship the launcher alongside the matching console executable.

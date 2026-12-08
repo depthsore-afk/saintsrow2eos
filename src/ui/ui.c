@@ -1,0 +1,238 @@
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <commctrl.h>
+#include <stdio.h>
+#include <wchar.h>
+#include <string.h>
+#include "ids.h"
+
+static HINSTANCE instance;
+static HWND main_window;
+static HANDLE child, input, output;
+static HFONT heading;
+static HBRUSH paper;
+static BOOL closing, disconnecting, had_error;
+static int active;
+static char line[1024];
+static size_t used;
+static const wchar_t *keys[] = {L"ProductId",L"SandboxId",L"DeploymentId",L"ClientId",L"ClientSecret"};
+static void status(const wchar_t *s) { SetDlgItemTextW(main_window, STATUS, s); }
+static void close_handle(HANDLE *h) { if (*h) CloseHandle(*h); *h=NULL; }
+
+static void controls(void)
+{
+    const int idle[] = {FETCH, FRIEND, HOST, JOIN, CONFIG};
+    for (unsigned i=0; i<sizeof idle/sizeof idle[0]; ++i)
+        EnableWindow(GetDlgItem(main_window,idle[i]), !child);
+    EnableWindow(GetDlgItem(main_window,STOP), child && !disconnecting);
+    EnableWindow(GetDlgItem(main_window,COPY_ID), GetWindowTextLengthW(GetDlgItem(main_window,SELF))>0);
+}
+
+static INT_PTR CALLBACK settings(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    (void)lp;
+    if (m==WM_INITDIALOG) {
+        for (int i=0;i<5;++i) {
+            wchar_t value[256];
+            GetPrivateProfileStringW(L"EOS",keys[i],L"",value,256,L".\\eos.ini");
+            SetDlgItemTextW(w,PRODUCT+i,value);
+            SendDlgItemMessageW(w,PRODUCT+i,EM_SETLIMITTEXT,254,0);
+        }
+        return TRUE;
+    }
+    if (m==WM_CLOSE || (m==WM_COMMAND && LOWORD(wp)==IDCANCEL)) { EndDialog(w,0); return TRUE; }
+    if (m!=WM_COMMAND || LOWORD(wp)!=IDOK) return FALSE;
+    wchar_t values[5][256];
+    for (int i=0;i<5;++i) {
+        int n=GetDlgItemTextW(w,PRODUCT+i,values[i],256);
+        BOOL valid=n>0;
+        for (int j=0; j<n; ++j)
+            if (values[i][j]<33 || values[i][j]>126) valid=FALSE;
+        if (!valid) {
+            MessageBoxW(w,L"Проверьте значение поля. Вставьте его из портала Epic без пробелов.",keys[i],MB_OK|MB_ICONWARNING);
+            SetFocus(GetDlgItem(w,PRODUCT+i)); return TRUE;
+        }
+    }
+    wchar_t tmp[MAX_PATH];
+    if (GetTempFileNameW(L".",L"sr2",0,tmp)) {
+        BOOL ok=CopyFileW(L".\\eos.ini",tmp,FALSE);
+        if (!ok && GetLastError()==ERROR_FILE_NOT_FOUND) ok=TRUE;
+        for (int i=0;ok && i<5;++i) ok=WritePrivateProfileStringW(L"EOS",keys[i],values[i],tmp);
+        if (ok) {
+            WritePrivateProfileStringW(NULL,NULL,NULL,tmp);
+            ok=MoveFileExW(tmp,L".\\eos.ini",MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
+        }
+        if (ok) { EndDialog(w,1); return TRUE; }
+        DeleteFileW(tmp);
+    }
+    MessageBoxW(w,L"Не удалось сохранить eos.ini. Проверьте доступ к папке.",L"Настройки EOS",MB_ICONERROR);
+    return TRUE;
+}
+
+static int hex_id(const wchar_t *id)
+{
+    return wcslen(id)==32 && wcsspn(id,L"0123456789abcdefABCDEF")==32;
+}
+
+static void start(int mode)
+{
+    if (child) return;
+    wchar_t friend_id[128]=L"", me[64], command[160];
+    if (mode!=FETCH) {
+        GetDlgItemTextW(main_window,FRIEND,friend_id,128);
+        GetDlgItemTextW(main_window,SELF,me,64);
+        if (!hex_id(friend_id) || !_wcsicmp(me,friend_id)) {
+            status(L"Введите код другого игрока: 32 шестнадцатеричных символа."); return;
+        }
+    }
+    if (GetFileAttributesW(L".\\EOSSDK-Win64-Shipping.dll")==INVALID_FILE_ATTRIBUTES) {
+        status(L"Скопируйте EOSSDK-Win64-Shipping.dll из SDK Epic в папку программы."); return;
+    }
+    swprintf(command,160,L"sr2-eos.exe --gui %ls %ls",mode==FETCH?L"id":mode==HOST?L"host":L"join",friend_id);
+    SECURITY_ATTRIBUTES sa={sizeof sa,NULL,TRUE};
+    HANDLE in_read=NULL,out_write=NULL;
+    STARTUPINFOW si={0}; PROCESS_INFORMATION pi={0};
+    BOOL ok=CreatePipe(&in_read,&input,&sa,0) && SetHandleInformation(input,HANDLE_FLAG_INHERIT,0)
+        && CreatePipe(&output,&out_write,&sa,0) && SetHandleInformation(output,HANDLE_FLAG_INHERIT,0);
+    if (ok) {
+        si.cb=sizeof si; si.dwFlags=STARTF_USESTDHANDLES;
+        si.hStdInput=in_read; si.hStdOutput=out_write; si.hStdError=out_write;
+        ok=CreateProcessW(L".\\sr2-eos.exe",command,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi);
+    }
+    close_handle(&in_read); close_handle(&out_write);
+    if (!ok) {
+        close_handle(&output); close_handle(&input);
+        status(L"Не удалось запустить sr2-eos.exe. Распакуйте архив целиком."); return;
+    }
+    child=pi.hProcess; CloseHandle(pi.hThread); active=mode; used=0;
+    had_error=disconnecting=FALSE;
+    status(L"Вход в Epic Online Services…"); controls();
+}
+
+static void notice(const char *s)
+{
+    if (disconnecting) return;
+    if (!strncmp(s,"Your player ID: ",15)) {
+        wchar_t id[64];
+        if (MultiByteToWideChar(CP_UTF8,0,s+15,-1,id,64) && hex_id(id)) {
+            SetDlgItemTextW(main_window,SELF,id);
+            status(active==FETCH?L"Код получен. Скопируйте его и отправьте другу.":L"Подготовка сетевого адаптера…");
+        }
+    } else if (strstr(s,"Peer connected.")) {
+        status(active==HOST?L"Друг подключён. Откройте совместную кампанию и создайте игру по локальной сети.":
+            L"Соединение установлено. Откройте совместную кампанию и найдите игру друга по локальной сети.");
+    } else if (strstr(s,"Waiting for friend") || strstr(s,"SR2 EOS adapter:")) status(L"Ожидаем друга. На втором ПК выберите противоположную роль.");
+    else if (strstr(s,"Lost peer heartbeat")) status(L"Связь прервалась. Ожидаем повторного подключения…");
+    else if (*s && !strstr(s,"LAN packets sent")) {
+        had_error=TRUE;
+        if (strstr(s,"in eos.ini") || strstr(s,"platform creation")) status(L"Проверьте все пять полей в настройках EOS.");
+        else if (strstr(s,"Virtual adapter") || strstr(s,"Adapter read failed")) status(L"Ошибка сетевого адаптера. Проверьте wintun.dll и права администратора.");
+        else if (strstr(s,"Choose host")) status(L"Выбрана одна роль на обоих ПК. Один игрок создаёт соединение, другой присоединяется.");
+        else if (strstr(s,"friend's EOS")) status(L"Проверьте код друга. Каждый игрок вводит код второго участника.");
+        else if (strstr(s,"timed out")) status(L"Истекло время ожидания EOS. Проверьте подключение к интернету и настройки.");
+        else {
+            wchar_t result[120]=L"", msg[240];
+            const char *code=strstr(s,"EOS_");
+            if (code) MultiByteToWideChar(CP_UTF8,0,code,-1,result,120);
+            swprintf(msg,240,L"Ошибка EOS. Проверьте настройки и подключение. %ls",result); status(msg);
+        }
+    }
+}
+
+static void poll_child(void)
+{
+    if (!child) return;
+    BOOL ended=WaitForSingleObject(child,0)==WAIT_OBJECT_0;
+    DWORD avail,n; char buf[1024];
+    while (PeekNamedPipe(output,NULL,0,NULL,&avail,NULL) && avail) {
+        if (!ReadFile(output,buf,avail>sizeof buf?sizeof buf:avail,&n,NULL) || !n) break;
+        for (DWORD i=0;i<n;++i) {
+            if (buf[i]=='\n') { line[used]=0; notice(line); used=0; }
+            else if (buf[i]!='\r' && used<sizeof line-1) line[used++]=buf[i];
+        }
+    }
+    if (!ended) return;
+    if (used) { line[used]=0; notice(line); used=0; }
+    DWORD code=1; GetExitCodeProcess(child,&code);
+    close_handle(&child); close_handle(&input); close_handle(&output);
+    if (disconnecting) status(L"Соединение закрыто.");
+    else if (code && !had_error) status(L"Программа завершилась с ошибкой. Проверьте комплект файлов и версию DLL Epic.");
+    controls();
+    if (closing) EndDialog(main_window,0);
+}
+
+static void stop(void)
+{
+    disconnecting=TRUE; close_handle(&input);
+    status(L"Закрываем соединение…"); controls();
+}
+
+static void copy_id(void)
+{
+    wchar_t id[64]; int n=GetDlgItemTextW(main_window,SELF,id,64);
+    if (!n || !OpenClipboard(main_window)) return;
+    SIZE_T size=(n+1)*sizeof *id;
+    HGLOBAL mem=GlobalAlloc(GMEM_MOVEABLE,size);
+    if (mem) {
+        void *p=GlobalLock(mem);
+        if (p) {
+            memcpy(p,id,size); GlobalUnlock(mem);
+            if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,mem)) mem=NULL;
+        }
+        if (mem) GlobalFree(mem);
+    }
+    CloseClipboard();
+}
+
+static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
+{
+    switch (m) {
+    case WM_INITDIALOG: {
+        main_window=w;
+        HICON icon=LoadIconW(instance,MAKEINTRESOURCEW(1));
+        SendMessageW(w,WM_SETICON,ICON_BIG,(LPARAM)icon);
+        SendMessageW(w,WM_SETICON,ICON_SMALL,(LPARAM)icon);
+        LOGFONTW lf={0}; GetObjectW((HFONT)SendMessageW(w,WM_GETFONT,0,0),sizeof lf,&lf);
+        lf.lfHeight=lf.lfHeight*2; lf.lfWeight=FW_BOLD; heading=CreateFontIndirectW(&lf);
+        SendDlgItemMessageW(w,TITLE,WM_SETFONT,(WPARAM)heading,TRUE);
+        SendDlgItemMessageW(w,FRIEND,EM_SETLIMITTEXT,64,0);
+        controls(); SetTimer(w,1,100,NULL); return TRUE;
+    }
+    case WM_CTLCOLORDLG: return (INT_PTR)paper;
+    case WM_CTLCOLORSTATIC:
+        SetBkColor((HDC)wp,RGB(248,246,251));
+        SetTextColor((HDC)wp,GetDlgCtrlID((HWND)lp)==TITLE?RGB(93,42,138):RGB(44,36,53));
+        return (INT_PTR)paper;
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case FETCH: case HOST: case JOIN: start(LOWORD(wp)); return TRUE;
+        case COPY_ID: copy_id(); return TRUE;
+        case CONFIG:
+            if (DialogBoxW(instance,MAKEINTRESOURCEW(SETTINGS),w,settings)==1) {
+                SetDlgItemTextW(w,SELF,L""); controls(); status(L"Настройки сохранены. Получите свой код игрока.");
+            }
+            return TRUE;
+        case STOP: stop(); return TRUE;
+        case IDCANCEL: SendMessageW(w,WM_CLOSE,0,0); return TRUE;
+        } break;
+    case WM_TIMER: poll_child(); return TRUE;
+    case WM_CLOSE:
+        if (child) { closing=TRUE; stop(); } else EndDialog(w,0);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+int WINAPI WinMain(HINSTANCE h,HINSTANCE previous,LPSTR args,int show)
+{
+    (void)previous; (void)args; (void)show;
+    wchar_t path[32768]; DWORD n=GetModuleFileNameW(NULL,path,32768);
+    if (!n || n>=32768) return 1;
+    wchar_t *last=wcsrchr(path,L'\\'); if (!last) return 1;
+    *last=0; if (!SetCurrentDirectoryW(path)) return 1;
+    INITCOMMONCONTROLSEX cc={sizeof cc,ICC_STANDARD_CLASSES}; InitCommonControlsEx(&cc);
+    instance=h; paper=CreateSolidBrush(RGB(248,246,251));
+    INT_PTR r=DialogBoxW(h,MAKEINTRESOURCEW(MAIN),NULL,dialog);
+    DeleteObject(heading); DeleteObject(paper); return r<0;
+}
