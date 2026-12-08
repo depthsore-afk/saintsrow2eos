@@ -5,6 +5,7 @@
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <string.h>
+#include <stdio.h>
 #include <wchar.h>
 #include "discovery.h"
 
@@ -12,6 +13,27 @@ typedef int (WSAAPI *GameSend)(SOCKET,const char *,int,int,const struct sockaddr
 static GameSend game_send;
 static DWORD peer_ip;
 static MIB_IPADDRTABLE *interfaces;
+
+/* Only categories and Winsock result codes are written. No payloads or addresses. */
+static HANDLE report=INVALID_HANDLE_VALUE;
+static LONG seen[4][2];
+
+static void note(const char *text)
+{
+    DWORD written;
+    if (report!=INVALID_HANDLE_VALUE) WriteFile(report,text,(DWORD)strlen(text),&written,NULL);
+}
+
+static void open_report(void)
+{
+    wchar_t path[MAX_PATH];
+    DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",path,MAX_PATH);
+    const wchar_t suffix[]=L"\\SR2-EOS-join.log";
+    if (!n || n+sizeof suffix/sizeof *suffix>MAX_PATH) return;
+    wcscat(path,suffix);
+    report=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+    note("plugin started\r\n");
+}
 
 static int is_broadcast(DWORD dest)
 {
@@ -26,18 +48,34 @@ static int is_broadcast(DWORD dest)
 
 static int WSAAPI lan_send(SOCKET s,const char *buf,int len,int flags,const struct sockaddr *to,int size)
 {
-    if (to && size == sizeof(struct sockaddr_in) && to->sa_family == AF_INET) {
-        struct sockaddr_in dst = *(const struct sockaddr_in *)to;
-        DWORD address = ntohl(dst.sin_addr.s_addr);
-        if (address != peer_ip && is_broadcast(address)) {
-            int type, optlen = sizeof type;
+    int entry_error=WSAGetLastError();
+    struct sockaddr_in dst;
+    enum { OTHER, PEER, DISCOVERY, PRIVATE_LAN } kind=OTHER;
+    if (to && size == sizeof dst && to->sa_family == AF_INET) {
+        dst=*(const struct sockaddr_in *)to;
+        DWORD address=ntohl(dst.sin_addr.s_addr);
+        if (address==peer_ip) kind=PEER;
+        else if (is_broadcast(address)) {
+            int type, optlen=sizeof type;
             if (getsockopt(s,SOL_SOCKET,SO_TYPE,(char *)&type,&optlen)==0 && type==SOCK_DGRAM) {
-                dst.sin_addr.s_addr = htonl(peer_ip);
-                return game_send(s,buf,len,flags,(const struct sockaddr *)&dst,sizeof dst);
+                dst.sin_addr.s_addr=htonl(peer_ip);
+                to=(const struct sockaddr *)&dst;
+                kind=DISCOVERY;
             }
-        }
+        } else if ((address>>24)==10 || (address>>20)==0xac1 || (address>>16)==0xc0a8)
+            kind=PRIVATE_LAN;
     }
-    return game_send(s,buf,len,flags,to,size);
+    WSASetLastError(entry_error);
+    int result=game_send(s,buf,len,flags,to,size);
+    int error=WSAGetLastError();
+    if (InterlockedCompareExchange(&seen[kind][result==SOCKET_ERROR],1,0)==0) {
+        const char *names[]={"other","tunnel peer","discovery to peer","other private LAN"};
+        char msg[100];
+        snprintf(msg,sizeof msg,"sendto: %s; Winsock result=%d\r\n",names[kind],result==SOCKET_ERROR?error:0);
+        note(msg);
+    }
+    WSASetLastError(error);
+    return result;
 }
 
 __declspec(dllexport) void InitializeASI(void)
@@ -47,9 +85,10 @@ __declspec(dllexport) void InitializeASI(void)
     if (!length || length>=MAX_PATH) return;
     wchar_t *base_name = wcsrchr(exe,L'\\');
     if (!base_name || _wcsicmp(base_name+1,L"sr2_pc.exe")) return;
+    open_report();
     NET_LUID luid;
     NET_IFINDEX index;
-    if (ConvertInterfaceAliasToLuid(L"SR2 EOS",&luid) || ConvertInterfaceLuidToIndex(&luid,&index)) return;
+    if (ConvertInterfaceAliasToLuid(L"SR2 EOS",&luid) || ConvertInterfaceLuidToIndex(&luid,&index)) { note("adapter missing\r\n"); return; }
     MIB_UNICASTIPADDRESS_TABLE *ips;
     if (GetUnicastIpAddressTable(AF_INET,&ips)) return;
     for (ULONG i=0;i<ips->NumEntries;++i) {
@@ -61,7 +100,7 @@ __declspec(dllexport) void InitializeASI(void)
         }
     }
     FreeMibTable(ips);
-    if (!peer_ip) return;
+    if (!peer_ip) { note("tunnel address missing\r\n"); return; }
 
     BYTE *base=(BYTE *)GetModuleHandleW(NULL);
     IMAGE_DOS_HEADER *dos=(IMAGE_DOS_HEADER *)base;
@@ -88,9 +127,11 @@ __declspec(dllexport) void InitializeASI(void)
                 else if (table) HeapFree(GetProcessHeap(),0,table);
             }
             game_send=original;
-            InterlockedCompareExchangePointer((void * volatile *)&slot->u1.Function,(void *)lan_send,(void *)original);
+            void *previous=InterlockedCompareExchangePointer((void * volatile *)&slot->u1.Function,(void *)lan_send,(void *)original);
             VirtualProtect(slot,sizeof *slot,protection,&protection);
+            note(previous==(void *)original?"game sendto attached\r\n":"game sendto already changed\r\n");
             return;
         }
     }
+    note("game sendto import missing\r\n");
 }
