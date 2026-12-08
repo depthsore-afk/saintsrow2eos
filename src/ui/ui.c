@@ -12,7 +12,7 @@ static HWND main_window;
 static HANDLE child, input, output;
 static HFONT heading;
 static HBRUSH paper;
-static BOOL closing, disconnecting, had_error;
+static BOOL closing, disconnecting, had_error, received_id;
 static int active;
 static char line[1024];
 static size_t used;
@@ -106,17 +106,20 @@ static void start(int mode)
         status(L"Не удалось запустить sr2-eos.exe. Распакуйте архив целиком."); return;
     }
     child=pi.hProcess; CloseHandle(pi.hThread); active=mode; used=0;
-    had_error=disconnecting=FALSE;
+    received_id=had_error=disconnecting=FALSE;
     status(L"Вход в Epic Online Services…"); controls();
 }
 
 static void notice(const char *s)
 {
     if (disconnecting) return;
-    if (!strncmp(s,"Your player ID: ",15)) {
+    static const char prefix[]="Your player ID: ";
+    if (!strncmp(s,prefix,sizeof prefix-1)) {
         wchar_t id[64];
-        if (MultiByteToWideChar(CP_UTF8,0,s+15,-1,id,64) && hex_id(id)) {
+        if (MultiByteToWideChar(CP_UTF8,0,s+(sizeof prefix-1),-1,id,64) && hex_id(id)) {
+            received_id=TRUE;
             SetDlgItemTextW(main_window,SELF,id);
+            controls();
             status(active==FETCH?L"Код получен. Скопируйте его и отправьте другу.":L"Подготовка сетевого адаптера…");
         }
     } else if (strstr(s,"Peer connected.")) {
@@ -158,6 +161,7 @@ static void poll_child(void)
     close_handle(&child); close_handle(&input); close_handle(&output);
     if (disconnecting) status(L"Соединение закрыто.");
     else if (code && !had_error) status(L"Программа завершилась с ошибкой. Проверьте комплект файлов и версию DLL Epic.");
+    else if (active==FETCH && !received_id && !had_error) status(L"Не удалось прочитать код игрока. Повторите запрос.");
     controls();
     if (closing) EndDialog(main_window,0);
 }
