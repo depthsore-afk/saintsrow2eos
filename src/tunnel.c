@@ -12,6 +12,7 @@ int start_tunnel(Tunnel *t, unsigned address)
     LOAD(create, WINTUN_CREATE_ADAPTER_FUNC, "WintunCreateAdapter");
     LOAD(close, WINTUN_CLOSE_ADAPTER_FUNC, "WintunCloseAdapter");
     LOAD(luid, WINTUN_GET_ADAPTER_LUID_FUNC, "WintunGetAdapterLUID");
+    LOAD(read_event, WINTUN_GET_READ_WAIT_EVENT_FUNC, "WintunGetReadWaitEvent");
     LOAD(start, WINTUN_START_SESSION_FUNC, "WintunStartSession");
     LOAD(end, WINTUN_END_SESSION_FUNC, "WintunEndSession");
     LOAD(receive, WINTUN_RECEIVE_PACKET_FUNC, "WintunReceivePacket");

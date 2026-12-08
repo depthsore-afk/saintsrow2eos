@@ -12,7 +12,17 @@ static HWND main_window;
 static HANDLE child, input, output;
 static HFONT heading;
 static HBRUSH paper;
-static BOOL closing, disconnecting, had_error, received_id;
+static BOOL closing, disconnecting, had_error, received_id, linked, nested_runtime;
+static void progress(void)
+{
+    BOOL motion=TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0);
+    BOOL busy=child && !linked && !disconnecting;
+    HWND bar=GetDlgItem(main_window,211);
+    ShowWindow(bar,busy?SW_SHOW:SW_HIDE);
+    SendMessageW(bar,PBM_SETMARQUEE,busy && motion,40);
+}
+
 static int active;
 static char line[1024];
 static size_t used;
@@ -25,6 +35,13 @@ static void controls(void)
     const int idle[] = {FETCH, FRIEND, HOST, JOIN, CONFIG};
     for (unsigned i=0; i<sizeof idle/sizeof idle[0]; ++i)
         EnableWindow(GetDlgItem(main_window,idle[i]), !child);
+    ShowWindow(GetDlgItem(main_window,HOST),child?SW_HIDE:SW_SHOW);
+    ShowWindow(GetDlgItem(main_window,JOIN),child?SW_HIDE:SW_SHOW);
+    ShowWindow(GetDlgItem(main_window,STOP),child?SW_SHOW:SW_HIDE);
+    ShowWindow(GetDlgItem(main_window,212),child?SW_SHOW:SW_HIDE);
+    SetDlgItemTextW(main_window,212,active==FETCH?L"Получение кода":active==HOST?L"Ваша роль · Хозяин":L"Ваша роль · Гость");
+    progress();
+    if (child) SetTimer(main_window,1,100,NULL); else KillTimer(main_window,1);
     EnableWindow(GetDlgItem(main_window,STOP), child && !disconnecting);
     EnableWindow(GetDlgItem(main_window,COPY_ID), GetWindowTextLengthW(GetDlgItem(main_window,SELF))>0);
 }
@@ -86,7 +103,7 @@ static void start(int mode)
             status(L"Введите код другого игрока: 32 шестнадцатеричных символа."); return;
         }
     }
-    if (GetFileAttributesW(L".\\EOSSDK-Win64-Shipping.dll")==INVALID_FILE_ATTRIBUTES) {
+    if (GetFileAttributesW(nested_runtime?L"runtime\\EOSSDK-Win64-Shipping.dll":L".\\EOSSDK-Win64-Shipping.dll")==INVALID_FILE_ATTRIBUTES) {
         status(L"Скопируйте EOSSDK-Win64-Shipping.dll из SDK Epic в папку программы."); return;
     }
     swprintf(command,160,L"sr2-eos.exe --gui %ls %ls",mode==FETCH?L"id":mode==HOST?L"host":L"join",friend_id);
@@ -98,7 +115,7 @@ static void start(int mode)
     if (ok) {
         si.cb=sizeof si; si.dwFlags=STARTF_USESTDHANDLES;
         si.hStdInput=in_read; si.hStdOutput=out_write; si.hStdError=out_write;
-        ok=CreateProcessW(L".\\sr2-eos.exe",command,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi);
+        ok=CreateProcessW(nested_runtime?L"runtime\\sr2-eos.exe":L".\\sr2-eos.exe",command,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi);
     }
     close_handle(&in_read); close_handle(&out_write);
     if (!ok) {
@@ -106,7 +123,7 @@ static void start(int mode)
         status(L"Не удалось запустить sr2-eos.exe. Распакуйте архив целиком."); return;
     }
     child=pi.hProcess; CloseHandle(pi.hThread); active=mode; used=0;
-    received_id=had_error=disconnecting=FALSE;
+    linked=received_id=had_error=disconnecting=FALSE;
     status(L"Вход в Epic Online Services…"); controls();
 }
 
@@ -123,6 +140,7 @@ static void notice(const char *s)
             status(active==FETCH?L"Код получен. Скопируйте его и отправьте другу.":L"Подготовка сетевого адаптера…");
         }
     } else if (strstr(s,"Peer connected.")) {
+        linked=TRUE; progress();
         status(active==HOST?L"Друг подключён. Откройте совместную кампанию и создайте игру по локальной сети.":
             L"Соединение установлено. Откройте совместную кампанию и найдите игру друга по локальной сети.");
     } else if (strstr(s,"SR2 EOS adapter:")) status(L"Запрос отправляется. Ожидаем ответ второго ПК…");
@@ -137,7 +155,7 @@ static void notice(const char *s)
         swprintf(message,160,L"EOS закрыл попытку соединения (код %d). Ожидаем повторного подключения.",reason);
         status(message);
     }
-    else if (strstr(s,"Lost peer heartbeat")) status(L"Связь прервалась. Ожидаем повторного подключения…");
+    else if (strstr(s,"Lost peer heartbeat")) { linked=FALSE; progress(); status(L"Связь прервалась. Ожидаем повторного подключения…"); }
     else if (*s && !strstr(s,"LAN packets sent")) {
         had_error=TRUE;
         if (!strcmp(s,"Peer version mismatch")) status(L"Обновите компаньон на обоих ПК до одной версии.");
@@ -213,7 +231,25 @@ static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
         lf.lfHeight=lf.lfHeight*2; lf.lfWeight=FW_BOLD; heading=CreateFontIndirectW(&lf);
         SendDlgItemMessageW(w,TITLE,WM_SETFONT,(WPARAM)heading,TRUE);
         SendDlgItemMessageW(w,FRIEND,EM_SETLIMITTEXT,64,0);
-        controls(); SetTimer(w,1,100,NULL); return TRUE;
+        SendDlgItemMessageW(w,FRIEND,EM_SETCUEBANNER,TRUE,(LPARAM)L"Вставьте код второго игрока");
+        controls(); return TRUE;
+    }
+    case WM_DRAWITEM: {
+        DRAWITEMSTRUCT *d=(DRAWITEMSTRUCT *)lp;
+        if (d->CtlID!=HOST && d->CtlID!=JOIN) return FALSE;
+        BOOL primary=d->CtlID==HOST;
+        COLORREF fill=(d->itemState&ODS_SELECTED)?RGB(78,48,122):primary?RGB(96,60,159):RGB(231,223,248);
+        HBRUSH brush=CreateSolidBrush(fill);
+        HGDIOBJ old=SelectObject(d->hDC,brush),pen=SelectObject(d->hDC,GetStockObject(NULL_PEN));
+        RECT rect=d->rcItem;
+        RoundRect(d->hDC,rect.left,rect.top,rect.right,rect.bottom,12,12);
+        SelectObject(d->hDC,pen); SelectObject(d->hDC,old); DeleteObject(brush);
+        wchar_t text[64]; GetWindowTextW(d->hwndItem,text,64);
+        SetBkMode(d->hDC,TRANSPARENT);
+        SetTextColor(d->hDC,primary || (d->itemState&ODS_SELECTED)?RGB(255,255,255):RGB(53,34,81));
+        DrawTextW(d->hDC,text,-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        if (d->itemState&ODS_FOCUS) { InflateRect(&rect,-4,-4); DrawFocusRect(d->hDC,&rect); }
+        return TRUE;
     }
     case WM_CTLCOLORDLG: return (INT_PTR)paper;
     case WM_CTLCOLORSTATIC:
@@ -247,7 +283,12 @@ int WINAPI WinMain(HINSTANCE h,HINSTANCE previous,LPSTR args,int show)
     if (!n || n>=32768) return 1;
     wchar_t *last=wcsrchr(path,L'\\'); if (!last) return 1;
     *last=0; if (!SetCurrentDirectoryW(path)) return 1;
-    INITCOMMONCONTROLSEX cc={sizeof cc,ICC_STANDARD_CLASSES}; InitCommonControlsEx(&cc);
+    nested_runtime=GetFileAttributesW(L"runtime\\sr2-eos.exe")!=INVALID_FILE_ATTRIBUTES;
+    if (nested_runtime && GetFileAttributesW(L"eos.ini")==INVALID_FILE_ATTRIBUTES) {
+        if (!SetCurrentDirectoryW(L"runtime")) return 1;
+        nested_runtime=FALSE;
+    }
+    INITCOMMONCONTROLSEX cc={sizeof cc,ICC_STANDARD_CLASSES|ICC_PROGRESS_CLASS}; InitCommonControlsEx(&cc);
     instance=h; paper=CreateSolidBrush(RGB(248,246,251));
     INT_PTR r=DialogBoxW(h,MAKEINTRESOURCEW(MAIN),NULL,dialog);
     DeleteObject(heading); DeleteObject(paper); return r<0;

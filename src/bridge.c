@@ -152,8 +152,10 @@ static int pair(Tunnel *t, unsigned side)
     ULONGLONG next_hello = 0, next_status = 0, last_peer = 0;
     int connected = 0;
     Assembly assembly = {0};
+    HANDLE readable=t->read_event(t->session);
     uint32_t sequence=0;
     while (!stopping && !failed) {
+        int incoming=0;
         tick();
         ULONGLONG now = GetTickCount64();
         if (now >= next_hello) {
@@ -169,6 +171,7 @@ static int pair(Tunnel *t, unsigned side)
             EOS_EResult r = EOS_P2P_ReceivePacket(p2p, &receive, &sender, &socket_out, &channel, packet, &length);
             if (r == EOS_NotFound) break;
             if (!check("Receive packet", r)) break;
+            ++incoming;
             if (sender != peer || channel > 1 || strcmp(socket_out.SocketName, socket_id.SocketName)) continue;
             const uint8_t *ip=packet;
             if (channel==1) {
@@ -192,6 +195,7 @@ static int pair(Tunnel *t, unsigned side)
                 if (!connected) puts("Peer connected. Open LAN co-op on both PCs.");
                 connected = 1;
             } else if (connected && bridge_packet(ip, length, 3-side, side)) {
+                last_peer=now;
                 BYTE *target = t->allocate(t->session, length);
                 if (target) { memcpy(target, ip, length); t->send(t->session, target); ++received; }
                 else ++dropped;
@@ -224,7 +228,7 @@ static int pair(Tunnel *t, unsigned side)
                 connected ? "Connected" : "Waiting for friend", sent, received, dropped);
             next_status = now + 10000;
         }
-        Sleep(2);
+        if (incoming<128) WaitForSingleObject(readable,connected?2:10);
     }
     if (req_id) EOS_P2P_RemoveNotifyPeerConnectionRequest(p2p, req_id);
     if (end_id) EOS_P2P_RemoveNotifyPeerConnectionClosed(p2p, end_id);

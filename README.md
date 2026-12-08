@@ -1,5 +1,9 @@
 # Saints Row 2 EOS LAN Companion • Windows x64 prototype
 
+## Version 0.3.0
+Extract into a new folder. Copy your existing eos.ini into runtime and open SR2-Companion.exe at the top level. The release includes the runtime DLLs. Run the CLI or LAN diagnostic from runtime. For in-place upgrades the launcher also reads a pre-existing top-level eos.ini. Source and build instructions are available in this repository.
+
+
 Run one copy on each PC. The companion signs each machine into Epic Online Services Connect with a device ID, pairs the two product user IDs over EOS P2P, and carries IPv4 LAN traffic through a temporary Wintun adapter. Saints Row 2 still hosts and joins through its LAN co-op menu. The companion runs alongside the Steam or GOG game and Juiced Patch. Both players need compatible game content and mods.
 
 ## Russian Windows interface
