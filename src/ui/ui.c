@@ -2,6 +2,7 @@
 #define _UNICODE
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <stdio.h>
 #include <wchar.h>
 #include <string.h>
@@ -30,20 +31,79 @@ static const wchar_t *keys[] = {L"ProductId",L"SandboxId",L"DeploymentId",L"Clie
 static void status(const wchar_t *s) { SetDlgItemTextW(main_window, STATUS, s); }
 static void close_handle(HANDLE *h) { if (*h) CloseHandle(*h); *h=NULL; }
 
+enum Page { SETUP_PAGE, CODES_PAGE, ROLE_PAGE, PLAY_PAGE };
+static enum Page page;
+static int hex_id(const wchar_t *id);
+static void show(int id, BOOL visible)
+{
+    ShowWindow(GetDlgItem(main_window,id),visible?SW_SHOW:SW_HIDE);
+}
 static void controls(void)
 {
-    const int idle[] = {FETCH, FRIEND, HOST, JOIN, CONFIG};
-    for (unsigned i=0; i<sizeof idle/sizeof idle[0]; ++i)
-        EnableWindow(GetDlgItem(main_window,idle[i]), !child);
-    ShowWindow(GetDlgItem(main_window,HOST),child?SW_HIDE:SW_SHOW);
-    ShowWindow(GetDlgItem(main_window,JOIN),child?SW_HIDE:SW_SHOW);
-    ShowWindow(GetDlgItem(main_window,STOP),child?SW_SHOW:SW_HIDE);
-    ShowWindow(GetDlgItem(main_window,212),child?SW_SHOW:SW_HIDE);
-    SetDlgItemTextW(main_window,212,active==FETCH?L"Получение кода":active==HOST?L"Ваша роль · Хозяин":L"Ваша роль · Гость");
+    BOOL codes=page==CODES_PAGE, roles=page==ROLE_PAGE, play=page==PLAY_PAGE;
+    BOOL has_code=GetWindowTextLengthW(GetDlgItem(main_window,SELF))>0;
+    const wchar_t *titles[]={L"Первый запуск",L"Обмен кодами",L"Кто создаёт игру?",linked?L"Можно играть":L"Подключение"};
+    const wchar_t *help[]={L"Выберите файл eos.ini из прежней папки компаньона или попросите его у друга, который уже играет.",
+        L"Отправьте свой код другу в чате. В ответ он пришлёт свой — вставьте его ниже.",
+        L"Хозяин создаёт кампанию. Второй игрок выбирает подключение к другу.",
+        linked?L"Оставьте это окно открытым и запустите Saints Row 2.":L"Друг должен запустить компаньон и выбрать вторую роль."};
+    SetDlgItemTextW(main_window,TITLE,titles[page]);
+    SetDlgItemTextW(main_window,GUIDE,help[page]);
+    InvalidateRect(GetDlgItem(main_window,RAIL),NULL,FALSE);
+    show(IMPORT,page==SETUP_PAGE); show(201,codes); show(SELF,codes); show(COPY_ID,codes);
+    show(202,codes); show(FRIEND,codes); show(NEXT,codes); show(FETCH,codes && !has_code);
+    show(HOST,roles); show(JOIN,roles); show(BACK,roles); show(STOP,play);
+    show(212,play); SetDlgItemTextW(main_window,212,active==HOST?L"Вы создаёте кампанию":L"Друг создаёт кампанию");
+    EnableWindow(GetDlgItem(main_window,CONFIG),!child);
+    EnableWindow(GetDlgItem(main_window,COPY_ID),has_code);
+    EnableWindow(GetDlgItem(main_window,FETCH),!child);
+    EnableWindow(GetDlgItem(main_window,NEXT),!child && has_code);
+    EnableWindow(GetDlgItem(main_window,STOP),!disconnecting);
     progress();
     if (child) SetTimer(main_window,1,100,NULL); else KillTimer(main_window,1);
-    EnableWindow(GetDlgItem(main_window,STOP), child && !disconnecting);
-    EnableWindow(GetDlgItem(main_window,COPY_ID), GetWindowTextLengthW(GetDlgItem(main_window,SELF))>0);
+}
+
+static BOOL save_settings(HWND w,wchar_t values[5][256])
+{
+    wchar_t tmp[MAX_PATH];
+    if (GetTempFileNameW(L".",L"sr2",0,tmp)) {
+        BOOL ok=CopyFileW(L".\\eos.ini",tmp,FALSE);
+        if (!ok && GetLastError()==ERROR_FILE_NOT_FOUND) ok=TRUE;
+        for (int i=0;ok && i<5;++i) ok=WritePrivateProfileStringW(L"EOS",keys[i],values[i],tmp);
+        if (ok) {
+            WritePrivateProfileStringW(NULL,NULL,NULL,tmp);
+            ok=MoveFileExW(tmp,L".\\eos.ini",MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
+        }
+        if (ok) return TRUE;
+        DeleteFileW(tmp);
+    }
+    MessageBoxW(w,L"Не удалось сохранить eos.ini. Проверьте доступ к папке.",L"Настройки EOS",MB_ICONERROR);
+    return FALSE;
+}
+
+static BOOL read_settings(const wchar_t *path,wchar_t values[5][256])
+{
+    for (int i=0;i<5;++i) {
+        DWORD n=GetPrivateProfileStringW(L"EOS",keys[i],L"",values[i],256,path);
+        if (!n || n>=255) return FALSE;
+        for (DWORD j=0;j<n;++j) if (values[i][j]<33 || values[i][j]>126) return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL import_settings(HWND w)
+{
+    wchar_t file[MAX_PATH]=L"";
+    OPENFILENAMEW picker={0}; picker.lStructSize=sizeof picker; picker.hwndOwner=w;
+    picker.lpstrFilter=L"Настройки компаньона (*.ini)\0*.ini\0";
+    picker.lpstrFile=file; picker.nMaxFile=MAX_PATH; picker.lpstrTitle=L"Выберите eos.ini";
+    picker.Flags=OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&picker)) return FALSE;
+    wchar_t values[5][256];
+    if (!read_settings(file,values)) {
+        status(L"Нужен заполненный eos.ini из рабочей копии компаньона."); return FALSE;
+    }
+    return save_settings(w,values);
 }
 
 static INT_PTR CALLBACK settings(HWND w, UINT m, WPARAM wp, LPARAM lp)
@@ -71,19 +131,7 @@ static INT_PTR CALLBACK settings(HWND w, UINT m, WPARAM wp, LPARAM lp)
             SetFocus(GetDlgItem(w,PRODUCT+i)); return TRUE;
         }
     }
-    wchar_t tmp[MAX_PATH];
-    if (GetTempFileNameW(L".",L"sr2",0,tmp)) {
-        BOOL ok=CopyFileW(L".\\eos.ini",tmp,FALSE);
-        if (!ok && GetLastError()==ERROR_FILE_NOT_FOUND) ok=TRUE;
-        for (int i=0;ok && i<5;++i) ok=WritePrivateProfileStringW(L"EOS",keys[i],values[i],tmp);
-        if (ok) {
-            WritePrivateProfileStringW(NULL,NULL,NULL,tmp);
-            ok=MoveFileExW(tmp,L".\\eos.ini",MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
-        }
-        if (ok) { EndDialog(w,1); return TRUE; }
-        DeleteFileW(tmp);
-    }
-    MessageBoxW(w,L"Не удалось сохранить eos.ini. Проверьте доступ к папке.",L"Настройки EOS",MB_ICONERROR);
+    if (save_settings(w,values)) EndDialog(w,1);
     return TRUE;
 }
 
@@ -122,6 +170,7 @@ static void start(int mode)
         close_handle(&output); close_handle(&input);
         status(L"Не удалось запустить sr2-eos.exe. Распакуйте архив целиком."); return;
     }
+    if (mode!=FETCH) page=PLAY_PAGE;
     child=pi.hProcess; CloseHandle(pi.hThread); active=mode; used=0;
     linked=received_id=had_error=disconnecting=FALSE;
     status(L"Вход в Epic Online Services…"); controls();
@@ -140,7 +189,7 @@ static void notice(const char *s)
             status(active==FETCH?L"Код получен. Скопируйте его и отправьте другу.":L"Подготовка сетевого адаптера…");
         }
     } else if (strstr(s,"Peer connected.")) {
-        linked=TRUE; progress();
+        linked=TRUE; controls();
         status(active==HOST?L"Друг подключён. Откройте совместную кампанию и создайте игру по локальной сети.":
             L"Соединение установлено. Откройте совместную кампанию и найдите игру друга по локальной сети.");
     } else if (strstr(s,"SR2 EOS adapter:")) status(L"Запрос отправляется. Ожидаем ответ второго ПК…");
@@ -155,7 +204,7 @@ static void notice(const char *s)
         swprintf(message,160,L"EOS закрыл попытку соединения (код %d). Ожидаем повторного подключения.",reason);
         status(message);
     }
-    else if (strstr(s,"Lost peer heartbeat")) { linked=FALSE; progress(); status(L"Связь прервалась. Ожидаем повторного подключения…"); }
+    else if (strstr(s,"Lost peer heartbeat")) { linked=FALSE; controls(); status(L"Связь прервалась. Ожидаем повторного подключения…"); }
     else if (*s && !strstr(s,"LAN packets sent")) {
         had_error=TRUE;
         if (!strcmp(s,"Peer version mismatch")) status(L"Обновите компаньон на обоих ПК до одной версии.");
@@ -192,6 +241,7 @@ static void poll_child(void)
     if (disconnecting) status(L"Соединение закрыто.");
     else if (code && !had_error) status(L"Программа завершилась с ошибкой. Проверьте комплект файлов и версию DLL Epic.");
     else if (active==FETCH && !received_id && !had_error) status(L"Не удалось прочитать код игрока. Повторите запрос.");
+    if (page==PLAY_PAGE) page=ROLE_PAGE;
     controls();
     if (closing) EndDialog(main_window,0);
 }
@@ -212,7 +262,7 @@ static void copy_id(void)
         void *p=GlobalLock(mem);
         if (p) {
             memcpy(p,id,size); GlobalUnlock(mem);
-            if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,mem)) mem=NULL;
+            if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,mem)) { mem=NULL; status(L"Код скопирован. Отправьте его другу."); }
         }
         if (mem) GlobalFree(mem);
     }
@@ -232,13 +282,35 @@ static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
         SendDlgItemMessageW(w,TITLE,WM_SETFONT,(WPARAM)heading,TRUE);
         SendDlgItemMessageW(w,FRIEND,EM_SETLIMITTEXT,64,0);
         SendDlgItemMessageW(w,FRIEND,EM_SETCUEBANNER,TRUE,(LPARAM)L"Вставьте код второго игрока");
-        controls(); return TRUE;
+        wchar_t existing[5][256];
+        page=read_settings(L".\\eos.ini",existing)?CODES_PAGE:SETUP_PAGE;
+        controls();
+        if (page==CODES_PAGE) PostMessageW(w,WM_COMMAND,FETCH,0);
+        return TRUE;
     }
     case WM_DRAWITEM: {
         DRAWITEMSTRUCT *d=(DRAWITEMSTRUCT *)lp;
-        if (d->CtlID!=HOST && d->CtlID!=JOIN) return FALSE;
-        BOOL primary=d->CtlID==HOST;
+        if (d->CtlID==RAIL) {
+            HBRUSH bg=CreateSolidBrush(RGB(238,234,247));
+            FillRect(d->hDC,&d->rcItem,bg); DeleteObject(bg);
+            const wchar_t *labels[]={L"Saints Row 2",L"Подготовка",L"Коды игроков",L"Выбор роли",L"В игре"};
+            SetBkMode(d->hDC,TRANSPARENT);
+            for (int i=0;i<5;++i) {
+                RECT box={12,i?43+22*i:14,119,i?62+22*i:33}; MapDialogRect(w,&box);
+                if (i==(int)page+1) {
+                    HBRUSH tile=CreateSolidBrush(RGB(220,210,239)); FillRect(d->hDC,&box,tile); DeleteObject(tile);
+                    RECT mark=box; mark.right=mark.left+3; InflateRect(&mark,0,-4);
+                    tile=CreateSolidBrush(RGB(100,62,162)); FillRect(d->hDC,&mark,tile); DeleteObject(tile);
+                }
+                box.left+=8; SetTextColor(d->hDC,i && i!=(int)page+1?RGB(91,86,101):RGB(47,32,70));
+                DrawTextW(d->hDC,labels[i],-1,&box,DT_SINGLELINE|DT_VCENTER);
+            }
+            return TRUE;
+        }
+        if (d->CtlID!=HOST && d->CtlID!=JOIN && d->CtlID!=NEXT && d->CtlID!=IMPORT && d->CtlID!=FETCH) return FALSE;
+        BOOL primary=d->CtlID!=JOIN;
         COLORREF fill=(d->itemState&ODS_SELECTED)?RGB(78,48,122):primary?RGB(96,60,159):RGB(231,223,248);
+        if (d->itemState&ODS_DISABLED) fill=RGB(173,166,184);
         HBRUSH brush=CreateSolidBrush(fill);
         HGDIOBJ old=SelectObject(d->hDC,brush),pen=SelectObject(d->hDC,GetStockObject(NULL_PEN));
         RECT rect=d->rcItem;
@@ -260,9 +332,28 @@ static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
         switch (LOWORD(wp)) {
         case FETCH: case HOST: case JOIN: start(LOWORD(wp)); return TRUE;
         case COPY_ID: copy_id(); return TRUE;
-        case CONFIG:
-            if (DialogBoxW(instance,MAKEINTRESOURCEW(SETTINGS),w,settings)==1) {
-                SetDlgItemTextW(w,SELF,L""); controls(); status(L"Настройки сохранены. Получите свой код игрока.");
+        case NEXT: {
+            wchar_t id[128],me[64]; GetDlgItemTextW(w,FRIEND,id,128); GetDlgItemTextW(w,SELF,me,64);
+            if (!hex_id(id) || !_wcsicmp(id,me)) {
+                status(L"Вставьте код друга из его окна компаньона (32 символа)."); SetFocus(GetDlgItem(w,FRIEND)); return TRUE;
+            }
+            page=ROLE_PAGE; status(L""); controls(); SetFocus(GetDlgItem(w,HOST)); return TRUE;
+        }
+        case BACK: page=CODES_PAGE; status(L""); controls(); SetFocus(GetDlgItem(w,FRIEND)); return TRUE;
+        case CONFIG: {
+            RECT rect; GetWindowRect(GetDlgItem(w,CONFIG),&rect);
+            HMENU menu=CreatePopupMenu();
+            AppendMenuW(menu,MF_STRING,IMPORT,L"Загрузить настройки из файла…");
+            AppendMenuW(menu,MF_STRING,SETTINGS,L"Дополнительно: параметры EOS…");
+            UINT cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,rect.left,rect.bottom,0,w,NULL);
+            DestroyMenu(menu);
+            if (cmd) PostMessageW(w,WM_COMMAND,cmd,0);
+            return TRUE;
+        }
+        case IMPORT: case SETTINGS:
+            if ((LOWORD(wp)==IMPORT && import_settings(w)) ||
+                (LOWORD(wp)==SETTINGS && DialogBoxW(instance,MAKEINTRESOURCEW(SETTINGS),w,settings)==1)) {
+                SetDlgItemTextW(w,SELF,L"");page=CODES_PAGE;controls();start(FETCH);
             }
             return TRUE;
         case STOP: stop(); return TRUE;

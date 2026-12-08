@@ -1,5 +1,9 @@
 # Saints Row 2 EOS LAN Companion • Windows x64 prototype
 
+## Guided launcher (0.4.0)
+
+Open the launcher and choose your existing eos.ini if prompted. Copy your automatically retrieved player code, exchange codes, then choose host or guest. Advanced EOS fields are under the settings menu.
+
 ## Version 0.3.0
 Extract into a new folder. Copy your existing eos.ini into runtime and open SR2-Companion.exe at the top level. The release includes the runtime DLLs. Run the CLI or LAN diagnostic from runtime. For in-place upgrades the launcher also reads a pre-existing top-level eos.ini. Source and build instructions are available in this repository.
 
@@ -58,6 +62,6 @@ Build packet-test.c separately with a C11 compiler and run it to verify the pack
 To rebuild the graphical launcher with Visual Studio, open an x64 Native Tools Command Prompt in src/ui and run:
 
     rc /c65001 app.rc
-    cl /utf-8 /std:c11 /O2 /W4 ui.c app.res /Fe:SR2-Companion.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO user32.lib gdi32.lib comctl32.lib
+    cl /utf-8 /std:c11 /O2 /W4 ui.c app.res /Fe:SR2-Companion.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO user32.lib gdi32.lib comctl32.lib comdlg32.lib
 
 The resource embeds the elevation and visual styles manifest. Ship the launcher alongside the matching console executable.

@@ -15,3 +15,9 @@
 #define DEPLOYMENT 132
 #define CLIENT 133
 #define SECRET 134
+
+#define RAIL 220
+#define NEXT 221
+#define BACK 222
+#define IMPORT 223
+#define GUIDE 224
