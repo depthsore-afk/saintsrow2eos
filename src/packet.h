@@ -4,7 +4,7 @@
 #include <string.h>
 
 /* Wintun supplies raw IPv4, including individual IP fragments. */
-#define BRIDGE_MTU 1100
+#define BRIDGE_MTU 1500
 static int bridge_packet(const uint8_t *p, size_t n, unsigned source, unsigned target)
 {
     if (n < 20 || n > BRIDGE_MTU || (p[0] >> 4) != 4) return 0;
@@ -15,4 +15,31 @@ static int bridge_packet(const uint8_t *p, size_t n, unsigned source, unsigned t
     if (memcmp(p + 12, subnet, 3) || p[15] != source) return 0;
     return (!memcmp(p + 16, subnet, 3) && (p[19] == target || p[19] == 3))
         || !memcmp(p + 16, "\xff\xff\xff\xff", 4);
+}
+
+/* Channel 1 carries two reliable, ordered pieces of one large IP packet. */
+#define FRAGMENT_DATA 1100
+#define FRAGMENT_HEADER 5
+typedef struct {
+    uint8_t bytes[BRIDGE_MTU];
+    uint32_t sequence;
+    int pending;
+} Assembly;
+
+static size_t assemble(Assembly *a, const uint8_t *frame, size_t size)
+{
+    if (size <= FRAGMENT_HEADER) return 0;
+    uint32_t sequence;
+    memcpy(&sequence, frame+1, sizeof sequence);
+    size_t n=size-FRAGMENT_HEADER;
+    if (frame[0]==0 && n==FRAGMENT_DATA) {
+        memcpy(a->bytes, frame+FRAGMENT_HEADER, n);
+        a->sequence=sequence;
+        a->pending=1;
+    } else if (frame[0]==1 && a->pending && sequence==a->sequence && n<=BRIDGE_MTU-FRAGMENT_DATA) {
+        memcpy(a->bytes+FRAGMENT_DATA, frame+FRAGMENT_HEADER, n);
+        a->pending=0;
+        return FRAGMENT_DATA+n;
+    }
+    return 0;
 }

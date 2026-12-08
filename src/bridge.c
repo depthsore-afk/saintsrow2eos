@@ -90,13 +90,29 @@ static void tick(void)
     }
 }
 
-static EOS_EResult transmit(const void *packet, unsigned n, int heartbeat)
+static EOS_EResult transmit(const void *packet, unsigned n, int heartbeat, uint8_t channel)
 {
     EOS_P2P_SendPacketOptions options = { .ApiVersion = EOS_P2P_SENDPACKET_API_LATEST,
         .LocalUserId = local, .RemoteUserId = peer, .SocketId = &socket_id,
-        .DataLengthBytes = n, .Data = packet, .Reliability = EOS_PR_UnreliableUnordered,
+        .DataLengthBytes = n, .Data = packet, .Channel = channel, .Reliability = channel ? EOS_PR_ReliableOrdered : EOS_PR_UnreliableUnordered,
         .bAllowDelayedDelivery = heartbeat };
     return EOS_P2P_SendPacket(p2p, &options);
+}
+
+static EOS_EResult send_ip(const uint8_t *packet, unsigned n, uint32_t sequence)
+{
+    if (n <= EOS_P2P_MAX_PACKET_SIZE) return transmit(packet,n,0,0);
+    uint8_t frame[FRAGMENT_HEADER+FRAGMENT_DATA];
+    memcpy(frame+1,&sequence,sizeof sequence);
+    for (unsigned part=0;part<2;++part) {
+        unsigned offset=part*FRAGMENT_DATA;
+        unsigned length=part ? n-offset : FRAGMENT_DATA;
+        frame[0]=(uint8_t)part;
+        memcpy(frame+FRAGMENT_HEADER,packet+offset,length);
+        EOS_EResult r=transmit(frame,FRAGMENT_HEADER+length,0,1);
+        if (r!=EOS_Success) return r;
+    }
+    return EOS_Success;
 }
 
 static int accept_friend(void)
@@ -131,15 +147,17 @@ static int pair(Tunnel *t, unsigned side)
     if (!failed) accept_friend();
     EOS_P2P_ReceivePacketOptions receive = { .ApiVersion = EOS_P2P_RECEIVEPACKET_API_LATEST,
         .LocalUserId = local, .MaxDataSizeBytes = EOS_P2P_MAX_PACKET_SIZE };
-    uint8_t hello[] = {'S','R','2',1,(uint8_t)side};
+    uint8_t hello[] = {'S','R','2',2,(uint8_t)side};
     unsigned sent = 0, received = 0, dropped = 0;
     ULONGLONG next_hello = 0, next_status = 0, last_peer = 0;
     int connected = 0;
+    Assembly assembly = {0};
+    uint32_t sequence=0;
     while (!stopping && !failed) {
         tick();
         ULONGLONG now = GetTickCount64();
         if (now >= next_hello) {
-            EOS_EResult r = transmit(hello, sizeof hello, 1);
+            EOS_EResult r = transmit(hello, sizeof hello, 1, 0);
             if (r != EOS_Success && r != EOS_LimitExceeded) { check("Send heartbeat", r); break; }
             next_hello = now + 2000;
         }
@@ -151,8 +169,20 @@ static int pair(Tunnel *t, unsigned side)
             EOS_EResult r = EOS_P2P_ReceivePacket(p2p, &receive, &sender, &socket_out, &channel, packet, &length);
             if (r == EOS_NotFound) break;
             if (!check("Receive packet", r)) break;
-            if (sender != peer || channel || strcmp(socket_out.SocketName, socket_id.SocketName)) continue;
-            if (length == sizeof hello && !memcmp(packet, hello, 4)) {
+            if (sender != peer || channel > 1 || strcmp(socket_out.SocketName, socket_id.SocketName)) continue;
+            const uint8_t *ip=packet;
+            if (channel==1) {
+                if (!connected) continue;
+                length=(uint32_t)assemble(&assembly,packet,length);
+                if (!length) continue;
+                ip=assembly.bytes;
+            }
+            if (!channel && length == sizeof hello && !memcmp(packet, hello, 3)) {
+                if (packet[3]!=hello[3]) {
+                    fputs("Peer version mismatch\n",stderr);
+                    failed=1;
+                    break;
+                }
                 if (packet[4] != 3 - side) {
                     fputs("Choose host on one PC and join on the other.\n", stderr);
                     failed = 1;
@@ -161,15 +191,16 @@ static int pair(Tunnel *t, unsigned side)
                 last_peer = now;
                 if (!connected) puts("Peer connected. Open LAN co-op on both PCs.");
                 connected = 1;
-            } else if (connected && bridge_packet(packet, length, 3-side, side)) {
+            } else if (connected && bridge_packet(ip, length, 3-side, side)) {
                 BYTE *target = t->allocate(t->session, length);
-                if (target) { memcpy(target, packet, length); t->send(t->session, target); ++received; }
+                if (target) { memcpy(target, ip, length); t->send(t->session, target); ++received; }
                 else ++dropped;
             }
         }
         if (connected && now - last_peer > 12000) {
             puts("Lost peer heartbeat. Waiting for reconnection.");
             connected = 0;
+            assembly.pending=0;
         }
         for (int i = 0; i < 128; ++i) {
             DWORD length;
@@ -183,7 +214,7 @@ static int pair(Tunnel *t, unsigned side)
                 break;
             }
             if (connected && bridge_packet(packet, length, side, 3-side)) {
-                if (transmit(packet, length, 0) == EOS_Success) ++sent;
+                if (send_ip(packet, length, ++sequence) == EOS_Success) ++sent;
                 else ++dropped;
             }
             t->release(t->session, packet);

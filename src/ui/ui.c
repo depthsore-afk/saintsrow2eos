@@ -140,7 +140,8 @@ static void notice(const char *s)
     else if (strstr(s,"Lost peer heartbeat")) status(L"Связь прервалась. Ожидаем повторного подключения…");
     else if (*s && !strstr(s,"LAN packets sent")) {
         had_error=TRUE;
-        if (strstr(s,"in eos.ini") || strstr(s,"platform creation")) status(L"Проверьте все пять полей в настройках EOS.");
+        if (!strcmp(s,"Peer version mismatch")) status(L"Обновите компаньон на обоих ПК до одной версии.");
+        else if (strstr(s,"in eos.ini") || strstr(s,"platform creation")) status(L"Проверьте все пять полей в настройках EOS.");
         else if (strstr(s,"Virtual adapter") || strstr(s,"Adapter read failed")) status(L"Ошибка сетевого адаптера. Проверьте wintun.dll и права администратора.");
         else if (strstr(s,"Choose host")) status(L"Выбрана одна роль на обоих ПК. Один игрок создаёт соединение, другой присоединяется.");
         else if (strstr(s,"friend's EOS")) status(L"Проверьте код друга. Каждый игрок вводит код второго участника.");
