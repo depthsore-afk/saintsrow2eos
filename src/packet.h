@@ -9,7 +9,8 @@ static int bridge_packet(const uint8_t *p, size_t n, unsigned source, unsigned t
 {
     if (n < 20 || n > BRIDGE_MTU || (p[0] >> 4) != 4) return 0;
     unsigned header = (p[0] & 15u) * 4;
-    if (header < 20 || header > n || (size_t)(p[2] * 256u + p[3]) != n) return 0;
+    /* The tunnel carries plain IPv4. Exclude routing options before local injection. */
+    if (header != 20 || (size_t)(p[2] * 256u + p[3]) != n) return 0;
     if (p[9] != 17 && p[9] != 1) return 0; /* game UDP and diagnostic ICMP */
     uint8_t subnet[] = {10, 203, 72};
     if (memcmp(p + 12, subnet, 3) || p[15] != source) return 0;

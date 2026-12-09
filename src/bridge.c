@@ -134,12 +134,21 @@ static void EOS_CALL closed(const EOS_P2P_OnRemoteConnectionClosedInfo *info)
         printf("EOS peer closed: %d\n", (int)info->Reason);
 }
 
+static void EOS_CALL route_changed(const EOS_P2P_OnPeerConnectionEstablishedInfo *info)
+{
+    if (info->LocalUserId != local || info->RemoteUserId != peer) return;
+    if (info->NetworkType == EOS_NCT_DirectConnection) puts("Route: direct");
+    else if (info->NetworkType == EOS_NCT_RelayedConnection) puts("Route: relay");
+}
+
 static int pair(Tunnel *t, unsigned side)
 {
     EOS_P2P_AddNotifyPeerConnectionRequestOptions req = {EOS_P2P_ADDNOTIFYPEERCONNECTIONREQUEST_API_LATEST, local, &socket_id};
     EOS_P2P_AddNotifyPeerConnectionClosedOptions end = {EOS_P2P_ADDNOTIFYPEERCONNECTIONCLOSED_API_LATEST, local, &socket_id};
     EOS_NotificationId req_id = EOS_P2P_AddNotifyPeerConnectionRequest(p2p, &req, NULL, requested);
     EOS_NotificationId end_id = EOS_P2P_AddNotifyPeerConnectionClosed(p2p, &end, NULL, closed);
+    EOS_P2P_AddNotifyPeerConnectionEstablishedOptions route = {EOS_P2P_ADDNOTIFYPEERCONNECTIONESTABLISHED_API_LATEST, local, &socket_id};
+    EOS_NotificationId route_id = EOS_P2P_AddNotifyPeerConnectionEstablished(p2p,&route,NULL,route_changed);
     if (!req_id || !end_id) {
         fputs("EOS listener unavailable\n", stderr);
         failed = 1;
@@ -155,6 +164,7 @@ static int pair(Tunnel *t, unsigned side)
     HANDLE readable=t->read_event(t->session);
     uint32_t sequence=0;
     while (!stopping && !failed) {
+        unsigned sent_before=sent;
         int incoming=0;
         tick();
         ULONGLONG now = GetTickCount64();
@@ -228,9 +238,11 @@ static int pair(Tunnel *t, unsigned side)
                 connected ? "Connected" : "Waiting for friend", sent, received, dropped);
             next_status = now + 10000;
         }
-        if (incoming<128) WaitForSingleObject(readable,connected?2:10);
+        /* Tick EOS immediately after enqueueing a LAN burst, before waiting for more input. */
+        if (incoming<128 && sent==sent_before) WaitForSingleObject(readable,connected?2:10);
     }
     if (req_id) EOS_P2P_RemoveNotifyPeerConnectionRequest(p2p, req_id);
+    if (route_id) EOS_P2P_RemoveNotifyPeerConnectionEstablished(p2p,route_id);
     if (end_id) EOS_P2P_RemoveNotifyPeerConnectionClosed(p2p, end_id);
     EOS_P2P_CloseConnectionOptions close = {EOS_P2P_CLOSECONNECTION_API_LATEST, local, peer, &socket_id};
     EOS_P2P_CloseConnection(p2p, &close);

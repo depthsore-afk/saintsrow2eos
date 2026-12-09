@@ -19,6 +19,8 @@ int main(void)
     p[3]=27;
     assert(!bridge_packet(p,28,2,1));
     p[3]=28;
+    p[0]=0x46;
+    assert(!bridge_packet(p,28,2,1));
     p[0]=0x4f;
     assert(!bridge_packet(p,28,2,1));
     p[0]=0x45;

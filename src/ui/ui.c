@@ -42,7 +42,7 @@ static void controls(void)
 {
     BOOL codes=page==CODES_PAGE, roles=page==ROLE_PAGE, play=page==PLAY_PAGE;
     BOOL has_code=GetWindowTextLengthW(GetDlgItem(main_window,SELF))>0;
-    const wchar_t *titles[]={L"Первый запуск",L"Обмен кодами",L"Кто создаёт игру?",linked?L"Можно играть":L"Подключение"};
+    const wchar_t *titles[]={L"Первый запуск",L"Обмен кодами",L"Кто создаёт игру?",linked?L"Связь установлена":L"Подключение"};
     const wchar_t *help[]={L"Выберите файл eos.ini из прежней папки компаньона или попросите его у друга, который уже играет.",
         L"Отправьте свой код другу в чате. В ответ он пришлёт свой — вставьте его ниже.",
         L"Хозяин создаёт кампанию. Второй игрок выбирает подключение к другу.",
@@ -51,6 +51,7 @@ static void controls(void)
     SetDlgItemTextW(main_window,GUIDE,help[page]);
     InvalidateRect(GetDlgItem(main_window,RAIL),NULL,FALSE);
     show(IMPORT,page==SETUP_PAGE); show(201,codes); show(SELF,codes); show(COPY_ID,codes);
+    show(225,codes); show(226,play);
     show(202,codes); show(FRIEND,codes); show(NEXT,codes); show(FETCH,codes && !has_code);
     show(HOST,roles); show(JOIN,roles); show(BACK,roles); show(STOP,play);
     show(212,play); SetDlgItemTextW(main_window,212,active==HOST?L"Вы создаёте кампанию":L"Друг создаёт кампанию");
@@ -157,19 +158,33 @@ static void start(int mode)
     swprintf(command,160,L"sr2-eos.exe --gui %ls %ls",mode==FETCH?L"id":mode==HOST?L"host":L"join",friend_id);
     SECURITY_ATTRIBUTES sa={sizeof sa,NULL,TRUE};
     HANDLE in_read=NULL,out_write=NULL;
-    STARTUPINFOW si={0}; PROCESS_INFORMATION pi={0};
+    STARTUPINFOEXW extended={0};
+    STARTUPINFOW *si=&extended.StartupInfo; PROCESS_INFORMATION pi={0};
     BOOL ok=CreatePipe(&in_read,&input,&sa,0) && SetHandleInformation(input,HANDLE_FLAG_INHERIT,0)
         && CreatePipe(&output,&out_write,&sa,0) && SetHandleInformation(output,HANDLE_FLAG_INHERIT,0);
     if (ok) {
-        si.cb=sizeof si; si.dwFlags=STARTF_USESTDHANDLES;
-        si.hStdInput=in_read; si.hStdOutput=out_write; si.hStdError=out_write;
-        ok=CreateProcessW(nested_runtime?L"runtime\\sr2-eos.exe":L".\\sr2-eos.exe",command,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi);
+        HANDLE allowed[]={in_read,out_write};
+        SIZE_T bytes=0;
+        InitializeProcThreadAttributeList(NULL,1,0,&bytes);
+        extended.lpAttributeList=HeapAlloc(GetProcessHeap(),0,bytes);
+        ok=extended.lpAttributeList && InitializeProcThreadAttributeList(extended.lpAttributeList,1,0,&bytes);
+        if (ok) {
+            si->cb=sizeof extended; si->dwFlags=STARTF_USESTDHANDLES;
+            si->hStdInput=in_read; si->hStdOutput=out_write; si->hStdError=out_write;
+            ok=UpdateProcThreadAttribute(extended.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                    allowed,sizeof allowed,NULL,NULL)
+                && CreateProcessW(nested_runtime?L"runtime\\sr2-eos.exe":L".\\sr2-eos.exe",command,NULL,NULL,TRUE,
+                    CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT,NULL,NULL,si,&pi);
+            DeleteProcThreadAttributeList(extended.lpAttributeList);
+        }
+        if (extended.lpAttributeList) HeapFree(GetProcessHeap(),0,extended.lpAttributeList);
     }
     close_handle(&in_read); close_handle(&out_write);
     if (!ok) {
         close_handle(&output); close_handle(&input);
         status(L"Не удалось запустить sr2-eos.exe. Распакуйте архив целиком."); return;
     }
+    SetDlgItemTextW(main_window,226,L"");
     if (mode!=FETCH) page=PLAY_PAGE;
     child=pi.hProcess; CloseHandle(pi.hThread); active=mode; used=0;
     linked=received_id=had_error=disconnecting=FALSE;
@@ -180,6 +195,10 @@ static void notice(const char *s)
 {
     if (disconnecting) return;
     static const char prefix[]="Your player ID: ";
+    if (!strcmp(s,"Route: direct") || !strcmp(s,"Route: relay")) {
+        SetDlgItemTextW(main_window,226,!strcmp(s,"Route: direct")?L"Маршрут EOS  ·  Напрямую":L"Маршрут EOS  ·  Через сервер Epic");
+        return;
+    }
     if (!strncmp(s,prefix,sizeof prefix-1)) {
         wchar_t id[64];
         if (MultiByteToWideChar(CP_UTF8,0,s+(sizeof prefix-1),-1,id,64) && hex_id(id)) {
@@ -202,9 +221,9 @@ static void notice(const char *s)
         int reason=0;
         sscanf(s+17,"%d",&reason);
         swprintf(message,160,L"EOS закрыл попытку соединения (код %d). Ожидаем повторного подключения.",reason);
-        status(message);
+        linked=FALSE; controls(); SetDlgItemTextW(main_window,226,L""); status(message);
     }
-    else if (strstr(s,"Lost peer heartbeat")) { linked=FALSE; controls(); status(L"Связь прервалась. Ожидаем повторного подключения…"); }
+    else if (strstr(s,"Lost peer heartbeat")) { linked=FALSE; controls(); SetDlgItemTextW(main_window,226,L""); status(L"Связь прервалась. Ожидаем повторного подключения…"); }
     else if (*s && !strstr(s,"LAN packets sent")) {
         had_error=TRUE;
         if (!strcmp(s,"Peer version mismatch")) status(L"Обновите компаньон на обоих ПК до одной версии.");
@@ -291,26 +310,26 @@ static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
     case WM_DRAWITEM: {
         DRAWITEMSTRUCT *d=(DRAWITEMSTRUCT *)lp;
         if (d->CtlID==RAIL) {
-            HBRUSH bg=CreateSolidBrush(RGB(238,234,247));
+            HBRUSH bg=CreateSolidBrush(RGB(24,24,27));
             FillRect(d->hDC,&d->rcItem,bg); DeleteObject(bg);
-            const wchar_t *labels[]={L"Saints Row 2",L"Подготовка",L"Коды игроков",L"Выбор роли",L"В игре"};
+            const wchar_t *labels[]={L"Saints Row 2",L"Подготовка",L"Коды игроков",L"Выбор роли",L"Соединение"};
             SetBkMode(d->hDC,TRANSPARENT);
             for (int i=0;i<5;++i) {
                 RECT box={12,i?43+22*i:14,119,i?62+22*i:33}; MapDialogRect(w,&box);
                 if (i==(int)page+1) {
-                    HBRUSH tile=CreateSolidBrush(RGB(220,210,239)); FillRect(d->hDC,&box,tile); DeleteObject(tile);
+                    HBRUSH tile=CreateSolidBrush(RGB(55,55,61)); FillRect(d->hDC,&box,tile); DeleteObject(tile);
                     RECT mark=box; mark.right=mark.left+3; InflateRect(&mark,0,-4);
-                    tile=CreateSolidBrush(RGB(100,62,162)); FillRect(d->hDC,&mark,tile); DeleteObject(tile);
+                    tile=CreateSolidBrush(RGB(129,230,190)); FillRect(d->hDC,&mark,tile); DeleteObject(tile);
                 }
-                box.left+=8; SetTextColor(d->hDC,i && i!=(int)page+1?RGB(91,86,101):RGB(47,32,70));
+                box.left+=8; SetTextColor(d->hDC,i && i!=(int)page+1?RGB(179,179,187):RGB(250,250,250));
                 DrawTextW(d->hDC,labels[i],-1,&box,DT_SINGLELINE|DT_VCENTER);
             }
             return TRUE;
         }
         if (d->CtlID!=HOST && d->CtlID!=JOIN && d->CtlID!=NEXT && d->CtlID!=IMPORT && d->CtlID!=FETCH) return FALSE;
         BOOL primary=d->CtlID!=JOIN;
-        COLORREF fill=(d->itemState&ODS_SELECTED)?RGB(78,48,122):primary?RGB(96,60,159):RGB(231,223,248);
-        if (d->itemState&ODS_DISABLED) fill=RGB(173,166,184);
+        COLORREF fill=(d->itemState&ODS_SELECTED)?RGB(63,63,70):primary?RGB(24,24,27):RGB(231,231,235);
+        if (d->itemState&ODS_DISABLED) fill=RGB(113,113,122);
         HBRUSH brush=CreateSolidBrush(fill);
         HGDIOBJ old=SelectObject(d->hDC,brush),pen=SelectObject(d->hDC,GetStockObject(NULL_PEN));
         RECT rect=d->rcItem;
@@ -318,19 +337,20 @@ static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
         SelectObject(d->hDC,pen); SelectObject(d->hDC,old); DeleteObject(brush);
         wchar_t text[64]; GetWindowTextW(d->hwndItem,text,64);
         SetBkMode(d->hDC,TRANSPARENT);
-        SetTextColor(d->hDC,primary || (d->itemState&ODS_SELECTED)?RGB(255,255,255):RGB(53,34,81));
+        SetTextColor(d->hDC,primary || (d->itemState&ODS_SELECTED)?RGB(255,255,255):RGB(39,39,42));
         DrawTextW(d->hDC,text,-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         if (d->itemState&ODS_FOCUS) { InflateRect(&rect,-4,-4); DrawFocusRect(d->hDC,&rect); }
         return TRUE;
     }
     case WM_CTLCOLORDLG: return (INT_PTR)paper;
     case WM_CTLCOLORSTATIC:
-        SetBkColor((HDC)wp,RGB(248,246,251));
-        SetTextColor((HDC)wp,GetDlgCtrlID((HWND)lp)==TITLE?RGB(93,42,138):RGB(44,36,53));
+        SetBkColor((HDC)wp,RGB(250,250,250));
+        SetTextColor((HDC)wp,GetDlgCtrlID((HWND)lp)==TITLE?RGB(24,24,27):RGB(63,63,70));
         return (INT_PTR)paper;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case FETCH: case HOST: case JOIN: start(LOWORD(wp)); return TRUE;
+        case 225: SetFocus(GetDlgItem(w,FRIEND)); SendDlgItemMessageW(w,FRIEND,EM_SETSEL,0,-1); SendDlgItemMessageW(w,FRIEND,WM_PASTE,0,0); return TRUE;
         case COPY_ID: copy_id(); return TRUE;
         case NEXT: {
             wchar_t id[128],me[64]; GetDlgItemTextW(w,FRIEND,id,128); GetDlgItemTextW(w,SELF,me,64);
@@ -380,7 +400,7 @@ int WINAPI WinMain(HINSTANCE h,HINSTANCE previous,LPSTR args,int show)
         nested_runtime=FALSE;
     }
     INITCOMMONCONTROLSEX cc={sizeof cc,ICC_STANDARD_CLASSES|ICC_PROGRESS_CLASS}; InitCommonControlsEx(&cc);
-    instance=h; paper=CreateSolidBrush(RGB(248,246,251));
+    instance=h; paper=CreateSolidBrush(RGB(250,250,250));
     INT_PTR r=DialogBoxW(h,MAKEINTRESOURCEW(MAIN),NULL,dialog);
     DeleteObject(heading); DeleteObject(paper); return r<0;
 }
