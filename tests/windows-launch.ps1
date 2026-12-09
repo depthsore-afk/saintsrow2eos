@@ -23,8 +23,12 @@ try {
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $deadline)
     if (!$button -or $button.Current.IsOffscreen) { throw 'Setup screen did not appear' }
-    if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000) -or $process.ExitCode -ne 0) {
-        throw 'Desktop shutdown failed'
+    # Retain a process handle so ExitCode remains available after the window closes.
+    $null = $process.Handle
+    $sent = $process.CloseMainWindow()
+    $exited = $process.WaitForExit(10000)
+    if (!$sent -or !$exited -or $process.ExitCode -ne 0) {
+        throw "Desktop shutdown failed (close sent=$sent, exited=$exited, code=$($process.ExitCode))"
     }
 } finally {
     if ($process -and !$process.HasExited) { $process.Kill(); $process.WaitForExit() }
