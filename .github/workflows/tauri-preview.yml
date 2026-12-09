@@ -1,0 +1,47 @@
+name: Publish tested Tauri preview
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Tauri Windows package run
+        required: true
+      tag:
+        description: Prerelease tag (e.g. v0.8.0-beta.1)
+        required: true
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the build and select its commit
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          jq -e '.conclusion == "success" and .path == ".github/workflows/tauri-windows.yml" and .head_branch == "main"' <<< "$run"
+          echo "sha=$(jq -r .head_sha <<< "$run")" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: SR2-EOS-Companion-Tauri
+      - name: Publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ steps.verify.outputs.sha }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          unzip -t SR2-EOS-Companion-Tauri.zip
+          cat > notes.txt <<'NOTES'
+          Русский компаньон на Tauri для Windows x64. Распакуйте весь архив, запустите SR2-Companion.exe и при первом запуске выберите ваш рабочий eos.ini. На обоих ПК используйте одинаковую версию компаньона.
+          
+          При временной сетевой ошибке EOS компаньон повторяет подключение. Совместная кампания по-прежнему запускается через LAN в Saints Row 2. Стабильность в двух реальных сетях требует проверки в игре.
+          NOTES
+          gh release create "$TAG" SR2-EOS-Companion-Tauri.zip --repo "$GITHUB_REPOSITORY" --target "$TARGET" --prerelease --title "Saints Row 2 EOS Companion · Tauri Preview" --notes-file notes.txt
