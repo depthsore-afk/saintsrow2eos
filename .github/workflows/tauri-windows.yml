@@ -25,9 +25,9 @@ jobs:
       - name: Build desktop app
         working-directory: src/tauri/src-tauri
         run: |
-          cargo test --release
+          cargo test --release --features custom-protocol
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo build --release
+          cargo build --release --features custom-protocol
       - name: Package portable app
         shell: pwsh
         run: |
