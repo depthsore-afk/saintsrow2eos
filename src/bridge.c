@@ -115,10 +115,18 @@ static EOS_EResult send_ip(const uint8_t *packet, unsigned n, uint32_t sequence)
     return EOS_Success;
 }
 
+static int retryable(EOS_EResult result)
+{
+    return result == EOS_NoConnection || result == EOS_TimedOut ||
+           result == EOS_LimitExceeded || result == EOS_OperationWillRetry;
+}
+
 static int accept_friend(void)
 {
     EOS_P2P_AcceptConnectionOptions options = {EOS_P2P_ACCEPTCONNECTION_API_LATEST, local, peer, &socket_id};
-    return check("Accept friend", EOS_P2P_AcceptConnection(p2p, &options));
+    EOS_EResult result = EOS_P2P_AcceptConnection(p2p, &options);
+    if (retryable(result)) return 0;
+    return check("Accept friend", result);
 }
 
 static void EOS_CALL requested(const EOS_P2P_OnIncomingConnectionRequestInfo *info)
@@ -159,6 +167,8 @@ static int pair(Tunnel *t, unsigned side)
     uint8_t hello[] = {'S','R','2',2,(uint8_t)side};
     unsigned sent = 0, received = 0, dropped = 0;
     ULONGLONG next_hello = 0, next_status = 0, last_peer = 0;
+    ULONGLONG retry_at = GetTickCount64() + 45000;
+    EOS_P2P_CloseConnectionOptions close = {EOS_P2P_CLOSECONNECTION_API_LATEST, local, peer, &socket_id};
     int connected = 0;
     Assembly assembly = {0};
     HANDLE readable=t->read_event(t->session);
@@ -168,10 +178,17 @@ static int pair(Tunnel *t, unsigned side)
         int incoming=0;
         tick();
         ULONGLONG now = GetTickCount64();
+        if (!connected && now >= retry_at) {
+            puts("Refreshing peer connection.");
+            EOS_P2P_CloseConnection(p2p, &close);
+            accept_friend();
+            retry_at = now + 45000;
+            next_hello = now + 1000;
+        }
         if (now >= next_hello) {
             EOS_EResult r = transmit(hello, sizeof hello, 1, 0);
-            if (r != EOS_Success && r != EOS_LimitExceeded) { check("Send heartbeat", r); break; }
-            next_hello = now + 2000;
+            if (r != EOS_Success && !retryable(r)) { check("Send heartbeat", r); break; }
+            next_hello = now + (connected ? 2000 : 1000);
         }
         for (int i = 0; i < 128; ++i) {
             uint8_t packet[EOS_P2P_MAX_PACKET_SIZE], channel;
@@ -179,7 +196,7 @@ static int pair(Tunnel *t, unsigned side)
             EOS_ProductUserId sender;
             EOS_P2P_SocketId socket_out;
             EOS_EResult r = EOS_P2P_ReceivePacket(p2p, &receive, &sender, &socket_out, &channel, packet, &length);
-            if (r == EOS_NotFound) break;
+            if (r == EOS_NotFound || retryable(r)) break;
             if (!check("Receive packet", r)) break;
             ++incoming;
             if (sender != peer || channel > 1 || strcmp(socket_out.SocketName, socket_id.SocketName)) continue;
@@ -202,7 +219,10 @@ static int pair(Tunnel *t, unsigned side)
                     break;
                 }
                 last_peer = now;
-                if (!connected) puts("Peer connected. Open LAN co-op on both PCs.");
+                if (!connected) {
+                    puts("Peer connected. Open LAN co-op on both PCs.");
+                    next_hello = now;
+                }
                 connected = 1;
             } else if (connected && bridge_packet(ip, length, 3-side, side)) {
                 last_peer=now;
@@ -214,6 +234,8 @@ static int pair(Tunnel *t, unsigned side)
         if (connected && now - last_peer > 12000) {
             puts("Lost peer heartbeat. Waiting for reconnection.");
             connected = 0;
+            next_hello = now;
+            retry_at = now + 45000;
             assembly.pending=0;
         }
         for (int i = 0; i < 128; ++i) {
@@ -244,7 +266,6 @@ static int pair(Tunnel *t, unsigned side)
     if (req_id) EOS_P2P_RemoveNotifyPeerConnectionRequest(p2p, req_id);
     if (route_id) EOS_P2P_RemoveNotifyPeerConnectionEstablished(p2p,route_id);
     if (end_id) EOS_P2P_RemoveNotifyPeerConnectionClosed(p2p, end_id);
-    EOS_P2P_CloseConnectionOptions close = {EOS_P2P_CLOSECONNECTION_API_LATEST, local, peer, &socket_id};
     EOS_P2P_CloseConnection(p2p, &close);
     return !failed;
 }

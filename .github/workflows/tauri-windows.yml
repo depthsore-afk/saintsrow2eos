@@ -1,0 +1,44 @@
+name: Tauri Windows package
+on:
+  push:
+    paths:
+      - 'src/tauri/**'
+      - '.github/workflows/tauri-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build frontend
+        working-directory: src/tauri
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+      - name: Build desktop app
+        working-directory: src/tauri/src-tauri
+        run: cargo build --release
+      - name: Package portable app
+        shell: pwsh
+        run: |
+          Expand-Archive SR2-EOS-Companion.zip previous
+          New-Item -ItemType Directory package/runtime | Out-Null
+          Copy-Item src/tauri/src-tauri/target/release/sr2-companion.exe package/SR2-Companion.exe
+          Copy-Item src/tauri/bridge/sr2-eos.exe package/runtime
+          foreach ($name in @("wintun.dll", "EOSSDK-Win64-Shipping.dll", "xaudio2_9redist.dll", "Wintun-LICENSE.txt", "eos.example.ini")) {
+            Copy-Item "previous/runtime/$name" package/runtime
+          }
+          Copy-Item src/tauri/QUICKSTART_RU.md package
+          Compress-Archive -Path package/* -DestinationPath SR2-EOS-Companion-Tauri.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SR2-EOS-Companion-Tauri
+          path: SR2-EOS-Companion-Tauri.zip
+          if-no-files-found: error

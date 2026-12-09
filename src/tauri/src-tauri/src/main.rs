@@ -1,0 +1,184 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::Serialize;
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::windows::process::CommandExt,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::{mpsc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::{Manager, State};
+
+#[derive(Clone, Default, Serialize)]
+struct Status {
+    configured: bool,
+    code: String,
+    phase: String,
+    detail: String,
+    route: String,
+}
+struct Session {
+    child: Child,
+    lines: mpsc::Receiver<String>,
+}
+#[derive(Default)]
+struct Bridge {
+    status: Status,
+    session: Option<Session>,
+}
+type AppState<'a> = State<'a, Mutex<Bridge>>;
+
+fn runtime() -> Result<PathBuf, String> {
+    let path = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(path.parent().ok_or("Не найдена папка приложения")?.join("runtime"))
+}
+
+fn player_code(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Bridge {
+    fn update(&mut self) {
+        let Some(session) = self.session.as_mut() else { return };
+        for line in session.lines.try_iter().take(128) {
+            if let Some(code) = line.strip_prefix("Your player ID: ").filter(|code| player_code(code)) {
+                self.status.code = code.into();
+            } else if line.starts_with("Peer connected.") {
+                self.status.phase = "connected".into();
+                self.status.detail.clear();
+            } else if let Some(route) = line.strip_prefix("Route: ") {
+                self.status.route = route.into();
+            } else if line.starts_with("Lost peer") || line.starts_with("EOS peer closed") || line.starts_with("Refreshing peer") {
+                self.status.phase = "waiting".into();
+                self.status.route.clear();
+                self.status.detail = "Восстанавливаем связь…".into();
+            } else if line.starts_with("SR2 EOS adapter:") {
+                self.status.phase = "waiting".into();
+            } else if !line.contains("LAN packets sent") {
+                self.status.detail = line.chars().take(260).collect();
+            }
+        }
+        // Keep draining after exit until the readers deliver the final lines and close.
+        if let Ok(Some(exit)) = session.child.try_wait() {
+            match session.lines.try_recv() {
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.status.phase = if exit.success() || session.child.stdin.is_none() {"idle"} else {"error"}.into();
+                    self.status.route.clear();
+                    self.session = None;
+                }
+                Ok(line) => {
+                    if let Some(code) = line.strip_prefix("Your player ID: ").filter(|code| player_code(code)) {
+                        self.status.code = code.into();
+                    } else if !line.contains("LAN packets sent") {
+                        self.status.detail = line.chars().take(260).collect();
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    }
+
+    fn start(&mut self, role: &str, friend: &str) -> Result<(), String> {
+        self.update();
+        if self.session.is_some() { return Err("Сначала отключитесь".into()); }
+        let folder = runtime()?;
+        if !folder.join("eos.ini").is_file() { return Err("Выберите рабочий файл eos.ini".into()); }
+        let mut command = Command::new(folder.join("sr2-eos.exe"));
+        command.current_dir(&folder).args(["--gui", role]);
+        if role != "id" {
+            if !player_code(friend) || friend.eq_ignore_ascii_case(&self.status.code) {
+                return Err("Введите код друга из 32 шестнадцатеричных символов".into());
+            }
+            command.arg(friend);
+        }
+        let mut child = command.creation_flags(0x08000000)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn().map_err(|e| format!("Не удалось запустить сетевой мост: {e}"))?;
+        let (sender, lines) = mpsc::sync_channel(256);
+        let readers: [Box<dyn std::io::Read + Send>; 2] =
+            [Box::new(child.stdout.take().unwrap()), Box::new(child.stderr.take().unwrap())];
+        for reader in readers {
+            let sender = sender.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(reader).lines().map_while(Result::ok) {
+                    if sender.send(line).is_err() { break; }
+                }
+            });
+        }
+        self.status.phase = "login".into();
+        self.status.detail.clear();
+        self.status.route.clear();
+        self.session = Some(Session { child, lines });
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn snapshot(state: AppState<'_>) -> Result<Status, String> {
+    let mut bridge = state.lock().map_err(|e| e.to_string())?;
+    bridge.update();
+    if bridge.status.phase.is_empty() { bridge.status.phase = "idle".into(); }
+    bridge.status.configured = runtime()?.join("eos.ini").is_file();
+    Ok(bridge.status.clone())
+}
+#[tauri::command]
+fn start(role: String, friend: String, state: AppState<'_>) -> Result<(), String> {
+    if !matches!(role.as_str(), "id" | "host" | "join") { return Err("Неизвестная роль".into()); }
+    state.lock().map_err(|e| e.to_string())?.start(&role, friend.trim())
+}
+#[tauri::command]
+fn stop(state: AppState<'_>) -> Result<(), String> {
+    let mut bridge = state.lock().map_err(|e| e.to_string())?;
+    if let Some(session) = bridge.session.as_mut() {
+        session.child.stdin.take();
+        bridge.status.phase = "stopping".into();
+    }
+    Ok(())
+}
+#[tauri::command]
+async fn import_settings(state: AppState<'_>) -> Result<bool, String> {
+    let Some(file) = rfd::AsyncFileDialog::new().add_filter("Настройки EOS", &["ini"]).pick_file().await else {
+        return Ok(false);
+    };
+    let mut bridge = state.lock().map_err(|e| e.to_string())?;
+    if bridge.session.is_some() { return Err("Сначала отключитесь".into()); }
+    let bytes = fs::read(file.path()).map_err(|e| e.to_string())?;
+    if bytes.is_empty() || bytes.len() > 65536 { return Err("Выберите рабочий файл eos.ini".into()); }
+    let dir = runtime()?;
+    let mut temporary = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
+    temporary.write_all(&bytes).map_err(|e| e.to_string())?;
+    temporary.persist(dir.join("eos.ini")).map_err(|e| e.to_string())?;
+    bridge.status = Status::default();
+    bridge.start("id", "")?;
+    Ok(true)
+}
+
+fn main() {
+    tauri::Builder::default()
+        .manage(Mutex::new(Bridge::default()))
+        .invoke_handler(tauri::generate_handler![snapshot, start, stop, import_settings])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let state = window.state::<Mutex<Bridge>>();
+                if let Ok(mut bridge) = state.lock() {
+                    if let Some(mut session) = bridge.session.take() {
+                        session.child.stdin.take();
+                        let deadline = Instant::now() + Duration::from_secs(3);
+                        while Instant::now() < deadline {
+                            while session.lines.try_recv().is_ok() {}
+                            if matches!(session.child.try_wait(), Ok(Some(_))) { return; }
+                            thread::sleep(Duration::from_millis(25));
+                        }
+                        let _ = session.child.kill();
+                        let _ = session.child.wait();
+                    }
+                };
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("start desktop companion");
+}

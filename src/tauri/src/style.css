@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+:root { color-scheme: dark; font-family: "Segoe UI Variable", "Segoe UI", sans-serif; color: #f9f4fd; background: #100d18; }
+body { min-width: 320px; min-height: 100vh; background: radial-gradient(ellipse at 70% 0%, #211238 0%, transparent 65%); }
+.crest { display:grid; place-items:center; width:38px; height:38px; border-radius:11px; background:#392653; color:#f9ce70; font-size:24px; }
+.hero { background: linear-gradient(120deg, #432765, #21152f 76%); border: 1px solid #6b488a; }
+.panel { background: #1b1426; border: 1px solid #3c2b50; animation: appear 180ms ease-out both; }
+label { display: block; margin-bottom: 6px; color: #e8d9f5; font-weight: 600; }
+input { width: 100%; min-width: 0; border: 1px solid #59426b; border-radius: 9px; background: #120e1c; padding: 10px 12px; font-family: Consolas, monospace; }
+button { padding: 10px 16px; border-radius: 9px; font-weight: 650; cursor: pointer; transition: background 140ms, transform 140ms; }
+button:hover:not(:disabled) { transform: translateY(-1px); }
+button:disabled { opacity: .48; cursor: default; }
+.quiet { background: #322443; border: 1px solid #564061; white-space: nowrap; }
+.primary { background: #f2c56b; color: #1c1323; }
+.primary:hover:not(:disabled) { background: #ffda87; }
+:focus-visible { outline: 2px solid #dcb0ff; outline-offset: 3px; }
+@keyframes appear { from { opacity: .55; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
