@@ -39,11 +39,12 @@ jobs:
             Copy-Item "previous/runtime/$name" package/runtime
           }
           Copy-Item src/tauri/QUICKSTART_RU.md package
-          Compress-Archive -Path package/* -DestinationPath SR2-EOS-Companion-Tauri.zip
+          New-Item -ItemType Directory artifacts | Out-Null
+          Compress-Archive -Path package/* -DestinationPath artifacts/SR2-EOS-Companion-Tauri.zip
       - uses: actions/upload-artifact@v6
         with:
           name: SR2-EOS-Companion-Tauri
-          path: SR2-EOS-Companion-Tauri.zip
+          path: artifacts/SR2-EOS-Companion-Tauri.zip
           if-no-files-found: error
       - name: Check packaged UI startup and shutdown
         shell: pwsh
