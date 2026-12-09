@@ -12,7 +12,22 @@ permissions:
   actions: read
   contents: write
 jobs:
+  smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: SR2-EOS-Companion-Tauri
+      - name: Check packaged UI startup and shutdown
+        shell: pwsh
+        run: |
+          Expand-Archive SR2-EOS-Companion-Tauri.zip package
+          ./src/tauri/smoke.ps1 -Executable ./package/SR2-Companion.exe
   publish:
+    needs: smoke
     runs-on: ubuntu-latest
     steps:
       - name: Verify the build and select its commit
