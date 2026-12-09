@@ -51,27 +51,36 @@ function App() {
     finally { setPending(false); }
   }
 
-  return <main className="mx-auto max-w-[860px] px-6 py-7 sm:px-10">
-    <header className="flex items-center justify-between gap-4 border-b border-white/10 pb-5">
-      <div className="flex items-center gap-3"><span className="crest" aria-hidden="true">⚜</span><strong>Saints Row 2</strong></div>
-      <button className="quiet" aria-expanded={settings} disabled={busy || pending} onClick={() => setSettings(!settings)}>Параметры</button>
+  const heading = active
+    ? ({connected:"Связь установлена", stopping:"Отключаемся", login:"Вход в Epic Online Services"}[status.phase] ?? "Ожидаем друга")
+    : "Играть с другом";
+  const introduction = active
+    ? status.phase === "connected"
+      ? role === "host" ? "Создайте кампанию по локальной сети в игре." : "Выберите кампанию друга в списке локальных игр."
+      : "Другу нужно ввести ваш код и выбрать вторую роль."
+    : !status.phase ? "Загружаем настройки…" : status.configured
+      ? "Обменяйтесь кодами и выберите, кто создаёт игру."
+      : "Загрузите настройки, чтобы получить код игрока.";
+
+  return <main className="shell">
+    <header className="topbar">
+      <div className="brand"><img src="/favicon.png" alt="" width="34" height="34"/><strong>Компаньон</strong></div>
+      <button className="quiet settings-button" aria-expanded={settings} aria-controls="settings" disabled={busy || pending} onClick={() => setSettings(!settings)}>Параметры</button>
     </header>
-    {settings && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 p-4">
+    {settings && <div id="settings" className="settings panel">
       <span>Настройки Epic Online Services</span><button className="quiet" disabled={busy || pending} onClick={() => void act("import_settings")}>Загрузить eos.ini</button>
     </div>}
-    <section className="hero mt-6 rounded-2xl p-6 sm:p-8">
-      <p className="text-sm font-bold text-amber-300">Совместная кампания</p>
-      <h1 className="mt-2 text-3xl font-semibold sm:text-4xl">{active ? (status.phase === "connected" ? "Связь установлена" : status.phase === "stopping" ? "Отключаемся" : status.phase === "login" ? "Входим в Epic Online Services" : "Ожидаем друга") : "Играть с другом"}</h1>
-      <p className="mt-3 max-w-lg text-violet-100/80">{active ? (
-        status.phase === "connected" ? (role === "host" ? "Откройте Saints Row 2 и создайте кампанию по локальной сети." : "Откройте Saints Row 2 и выберите кампанию друга в списке локальных игр.")
-        : "Другу нужно ввести ваш код и выбрать вторую роль."
-      ) : "Обменяйтесь кодами, затем выберите, кто создаёт игру."}</p>
-    </section>
-    <section key={active ? "link" : "setup"} className="panel mt-4 rounded-2xl p-6 sm:p-7">
-      {active ? <div className="space-y-4">
+    <section className="workspace">
+      <div key={heading} className="heading">
+        {active && <span aria-hidden="true" className={status.phase === "connected" ? "signal ready" : "signal searching"}/>}
+        <h1>{heading}</h1>
+        <p>{introduction}</p>
+      </div>
+      <section key={active ? "link" : status.configured ? "codes" : "setup"} className="panel content" aria-label="Совместная игра">
+      {!status.phase ? <div className="loading" role="status" aria-label="Загрузка"/> : active ? <div className="space-y-4">
         <p aria-live="polite">{status.phase === "connected" ? (status.route === "direct" ? "Прямое соединение" : status.route === "relay" ? "Через сервер Epic" : "Соединение активно") : wait >= 25 ? "Проверьте, что у друга запущен компаньон и оба ввели код друг друга. Повторяем подключение автоматически." : status.detail || "Устанавливаем соединение…"}</p>
         <button className="quiet" onClick={() => void act("stop")} disabled={pending || status.phase === "stopping"}>Отключиться</button>
-      </div> : !status.configured && status.phase !== "" ? <div className="space-y-4">
+      </div> : !status.configured ? <div className="space-y-4">
         <p>Выберите файл eos.ini из вашей рабочей папки компаньона.</p>
         <button className="primary" disabled={pending} onClick={() => void act("import_settings")}>Выбрать файл</button>
       </div> : <div className="space-y-4">
@@ -82,12 +91,13 @@ function App() {
             catch { document.querySelector<HTMLInputElement>("#mine")?.select(); setError("Скопируйте выделенный код через Ctrl+C."); }
           }}>{status.code ? copied ? "Скопировано" : "Копировать" : "Получить"}</button></div></div>
         <div><label htmlFor="friend">Код друга</label><input id="friend" autoComplete="off" spellCheck={false} value={friend} maxLength={64} onChange={event => setFriend(event.target.value)} placeholder="Вставьте код друга"/>
-          {friend.trim() && !valid && <p className="mt-2 text-sm text-amber-200">{friend.trim().toLowerCase() === status.code.toLowerCase() ? "Это ваш код. Вставьте код друга." : "Код состоит из 32 символов, от 0 до 9 и от A до F."}</p>}</div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {(["host","join"] as const).map(value => <button key={value} className="primary" disabled={busy || pending || !valid || !status.code} onClick={() => {setRole(value); void act("start",{role:value, friend:friend.trim()});}}>{value === "host" ? "Создать кампанию" : "Присоединиться"}</button>)}
+          {friend.trim() && !valid && <p className="validation">{friend.trim().toLowerCase() === status.code.toLowerCase() ? "Это ваш код. Вставьте код друга." : "Код состоит из 32 символов, от 0 до 9 и от A до F."}</p>}</div>
+        <div className="actions">
+          {(["host","join"] as const).map(value => <button key={value} className={value === "host" ? "primary" : "quiet"} disabled={busy || pending || !valid || !status.code} onClick={() => {setRole(value); void act("start",{role:value, friend:friend.trim()});}}>{value === "host" ? "Создать кампанию" : "Присоединиться"}</button>)}
         </div>
       </div>}
-      {(error || status.phase === "error") && <p role="alert" className="mt-4 break-words text-sm text-rose-200">{error || status.detail || "Сетевой мост завершился. Проверьте комплект файлов и повторите попытку."}</p>}
+      {(error || status.phase === "error") && <p role="alert" className="validation error">{error || status.detail || "Сетевой мост завершился. Проверьте комплект файлов и повторите попытку."}</p>}
+      </section>
     </section>
   </main>;
 }

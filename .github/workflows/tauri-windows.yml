@@ -35,7 +35,7 @@ jobs:
           New-Item -ItemType Directory package/runtime | Out-Null
           Copy-Item src/tauri/src-tauri/target/release/sr2-companion.exe package/SR2-Companion.exe
           Copy-Item src/tauri/bridge/sr2-eos.exe package/runtime
-          foreach ($name in @("wintun.dll", "EOSSDK-Win64-Shipping.dll", "xaudio2_9redist.dll", "Wintun-LICENSE.txt", "eos.example.ini")) {
+          foreach ($name in @("wintun.dll", "EOSSDK-Win64-Shipping.dll", "Wintun-LICENSE.txt", "eos.example.ini")) {
             Copy-Item "previous/runtime/$name" package/runtime
           }
           Copy-Item src/tauri/QUICKSTART_RU.md package

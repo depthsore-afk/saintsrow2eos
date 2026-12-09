@@ -1,10 +1,10 @@
 {
-  "productName": "Saints Row 2 Companion",
+  "productName": "Companion",
   "version": "0.8.0",
   "identifier": "io.github.depthsore.sr2",
   "build": {"devUrl":"http://localhost:1420","frontendDist":"../dist"},
   "app": {
-    "windows":[{"title":"Saints Row 2 · Совместная игра","width":840,"height":680,"minWidth":490,"minHeight":520}],
+    "windows":[{"title":"Компаньон · Совместная игра","width":780,"height":700,"minWidth":490,"minHeight":520}],
     "security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'; object-src 'none'; base-uri 'none'","capabilities":[]}
   },
   "bundle":{"active":false}
