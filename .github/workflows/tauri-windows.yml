@@ -24,7 +24,10 @@ jobs:
           npm run build
       - name: Build desktop app
         working-directory: src/tauri/src-tauri
-        run: cargo build --release
+        run: |
+          cargo test --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release
       - name: Package portable app
         shell: pwsh
         run: |

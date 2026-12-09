@@ -18,6 +18,7 @@ struct Status {
     configured: bool,
     code: String,
     phase: String,
+    mode: String,
     detail: String,
     route: String,
 }
@@ -44,7 +45,14 @@ fn player_code(value: &str) -> bool {
 impl Bridge {
     fn update(&mut self) {
         let Some(session) = self.session.as_mut() else { return };
-        for line in session.lines.try_iter().take(128) {
+        let mut drained = false;
+        for _ in 0..128 {
+            let line = match session.lines.try_recv() {
+                Ok(line) => line,
+                Err(mpsc::TryRecvError::Disconnected) => { drained = true; break; }
+                Err(mpsc::TryRecvError::Empty) => break,
+            };
+            if self.status.phase == "stopping" { continue; }
             if let Some(code) = line.strip_prefix("Your player ID: ").filter(|code| player_code(code)) {
                 self.status.code = code.into();
             } else if line.starts_with("Peer connected.") {
@@ -62,22 +70,11 @@ impl Bridge {
                 self.status.detail = line.chars().take(260).collect();
             }
         }
-        // Keep draining after exit until the readers deliver the final lines and close.
-        if let Ok(Some(exit)) = session.child.try_wait() {
-            match session.lines.try_recv() {
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.status.phase = if exit.success() || session.child.stdin.is_none() {"idle"} else {"error"}.into();
-                    self.status.route.clear();
-                    self.session = None;
-                }
-                Ok(line) => {
-                    if let Some(code) = line.strip_prefix("Your player ID: ").filter(|code| player_code(code)) {
-                        self.status.code = code.into();
-                    } else if !line.contains("LAN packets sent") {
-                        self.status.detail = line.chars().take(260).collect();
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
+        if drained {
+            if let Ok(Some(exit)) = session.child.try_wait() {
+                self.status.phase = if exit.success() || session.child.stdin.is_none() {"idle"} else {"error"}.into();
+                self.status.route.clear();
+                self.session = None;
             }
         }
     }
@@ -110,6 +107,7 @@ impl Bridge {
             });
         }
         self.status.phase = "login".into();
+        self.status.mode = role.into();
         self.status.detail.clear();
         self.status.route.clear();
         self.session = Some(Session { child, lines });
@@ -139,6 +137,31 @@ fn stop(state: AppState<'_>) -> Result<(), String> {
     }
     Ok(())
 }
+fn valid_settings(bytes: &[u8]) -> bool {
+    let text = if let Some(utf16) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        if utf16.len() % 2 != 0 { return false; }
+        String::from_utf16_lossy(&utf16.chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>())
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let mut in_eos = false;
+    let mut present = [false; 5];
+    let keys = ["ProductId", "SandboxId", "DeploymentId", "ClientId", "ClientSecret"];
+    for line in text.trim_start_matches('﻿').lines().map(str::trim) {
+        if line.starts_with('[') { in_eos = line.eq_ignore_ascii_case("[EOS]"); }
+        if !in_eos { continue; }
+        if let Some((key, value)) = line.split_once('=') {
+            if let Some(i) = keys.iter().position(|name| name.eq_ignore_ascii_case(key.trim())) {
+                let value = value.trim().trim_matches('"');
+                present[i] = !value.is_empty() && value.len() < 255 &&
+                    value.bytes().all(|byte| byte.is_ascii_graphic());
+            }
+        }
+    }
+    present.into_iter().all(|value| value)
+}
+
 #[tauri::command]
 async fn import_settings(state: AppState<'_>) -> Result<bool, String> {
     let Some(file) = rfd::AsyncFileDialog::new().add_filter("Настройки EOS", &["ini"]).pick_file().await else {
@@ -148,6 +171,7 @@ async fn import_settings(state: AppState<'_>) -> Result<bool, String> {
     if bridge.session.is_some() { return Err("Сначала отключитесь".into()); }
     let bytes = fs::read(file.path()).map_err(|e| e.to_string())?;
     if bytes.is_empty() || bytes.len() > 65536 { return Err("Выберите рабочий файл eos.ini".into()); }
+    if !valid_settings(&bytes) { return Err("В eos.ini должны быть заполнены все пять параметров EOS".into()); }
     let dir = runtime()?;
     let mut temporary = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
     temporary.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -181,4 +205,40 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("start desktop companion");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_complete_ini_and_invite_codes() {
+        let config = "[EOS]\r\nProductId=a\r\nSandboxId=b\r\nDeploymentId=c\r\nClientId=d\r\nClientSecret=e";
+        assert!(valid_settings(config.as_bytes()));
+        let mut utf16 = vec![0xff, 0xfe];
+        utf16.extend(config.encode_utf16().flat_map(u16::to_le_bytes));
+        assert!(valid_settings(&utf16));
+        assert!(!valid_settings(config.replace("ClientSecret=e", "ClientSecret=").as_bytes()));
+        assert!(player_code("1234567890abcdef1234567890ABCDEF"));
+        assert!(!player_code("1234567890abcdef1234567890ABCDE?"));
+    }
+
+    #[test]
+    fn presents_waiting_connected_and_reconnected_states() {
+        let child = Command::new("cmd.exe").args(["/C", "exit", "0"]).spawn().unwrap();
+        let (sender, lines) = mpsc::channel();
+        let mut bridge = Bridge {session: Some(Session { child, lines }), ..Bridge::default()};
+        for (line, phase) in [
+            ("SR2 EOS adapter: ready", "waiting"),
+            ("Refreshing peer connection.", "waiting"),
+            ("Peer connected. Open LAN co-op on both PCs.", "connected"),
+            ("Lost peer heartbeat. Waiting for reconnection.", "waiting"),
+            ("Peer connected. Open LAN co-op on both PCs.", "connected"),
+        ] {
+            sender.send(line.into()).unwrap();
+            bridge.update();
+            assert_eq!(bridge.status.phase, phase);
+        }
+        bridge.session.as_mut().unwrap().child.wait().unwrap();
+    }
 }

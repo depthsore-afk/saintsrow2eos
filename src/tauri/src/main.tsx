@@ -3,8 +3,8 @@ import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
 
-type Status = {configured: boolean; code: string; phase: string; detail: string; route: string};
-const initial: Status = {configured:false,code:"",phase:"",detail:"",route:""};
+type Status = {configured: boolean; code: string; phase: string; mode: string; detail: string; route: string};
+const initial: Status = {configured:false,code:"",phase:"",mode:"",detail:"",route:""};
 
 function App() {
   const [status, setStatus] = useState(initial);
@@ -16,7 +16,7 @@ function App() {
   const [copied, setCopied] = useState(false);
   const [wait, setWait] = useState(0);
   const busy = ["login","waiting","connected","stopping"].includes(status.phase);
-  const active = ["waiting","connected","stopping"].includes(status.phase);
+  const active = status.mode !== "id" && busy;
   const valid = /^[0-9a-f]{32}$/i.test(friend.trim()) && friend.trim().toLowerCase() !== status.code.toLowerCase();
 
   useEffect(() => {
@@ -61,7 +61,7 @@ function App() {
     </div>}
     <section className="hero mt-6 rounded-2xl p-6 sm:p-8">
       <p className="text-sm font-bold text-amber-300">Совместная кампания</p>
-      <h1 className="mt-2 text-3xl font-semibold sm:text-4xl">{active ? (status.phase === "connected" ? "Связь установлена" : status.phase === "stopping" ? "Отключаемся" : "Ожидаем друга") : "Играть с другом"}</h1>
+      <h1 className="mt-2 text-3xl font-semibold sm:text-4xl">{active ? (status.phase === "connected" ? "Связь установлена" : status.phase === "stopping" ? "Отключаемся" : status.phase === "login" ? "Входим в Epic Online Services" : "Ожидаем друга") : "Играть с другом"}</h1>
       <p className="mt-3 max-w-lg text-violet-100/80">{active ? (
         status.phase === "connected" ? (role === "host" ? "Откройте Saints Row 2 и создайте кампанию по локальной сети." : "Откройте Saints Row 2 и выберите кампанию друга в списке локальных игр.")
         : "Другу нужно ввести ваш код и выбрать вторую роль."
