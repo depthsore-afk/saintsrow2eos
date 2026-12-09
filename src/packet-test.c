@@ -33,5 +33,21 @@ int main(void)
     p[3]=BRIDGE_MTU%256;
     assert(bridge_packet(p,BRIDGE_MTU,2,1));
     assert(!bridge_packet(p,BRIDGE_MTU+1,2,1));
-    puts("Packet tests passed");
+    Assembly pair = {0};
+    uint8_t frame[FRAGMENT_HEADER + FRAGMENT_DATA] = {0};
+    frame[0] = 1;
+    assert(assemble(&pair, frame, FRAGMENT_HEADER + 1) == 0);
+    frame[0] = 0;
+    frame[FRAGMENT_HEADER] = 42;
+    assert(assemble(&pair, frame, sizeof frame) == 0 && pair.pending);
+    frame[0] = 1;
+    frame[1] = 1;
+    assert(assemble(&pair, frame, FRAGMENT_HEADER + 1) == 0);
+    frame[1] = 0;
+    assert(assemble(&pair, frame, sizeof frame) == 0);
+    frame[FRAGMENT_HEADER] = 17;
+    assert(assemble(&pair, frame, FRAGMENT_HEADER + BRIDGE_MTU - FRAGMENT_DATA) == BRIDGE_MTU);
+    assert(pair.bytes[0] == 42 && pair.bytes[FRAGMENT_DATA] == 17 && !pair.pending);
+    assert(assemble(&pair, frame, FRAGMENT_HEADER + 1) == 0);
+    puts("Packet and fragment tests passed");
 }

@@ -246,13 +246,17 @@ static void poll_child(void)
     if (!child) return;
     BOOL ended=WaitForSingleObject(child,0)==WAIT_OBJECT_0;
     DWORD avail,n; char buf[1024];
+    BOOL changed=ended;
     while (PeekNamedPipe(output,NULL,0,NULL,&avail,NULL) && avail) {
         if (!ReadFile(output,buf,avail>sizeof buf?sizeof buf:avail,&n,NULL) || !n) break;
+        changed=TRUE;
         for (DWORD i=0;i<n;++i) {
             if (buf[i]=='\n') { line[used]=0; notice(line); used=0; }
             else if (buf[i]!='\r' && used<sizeof line-1) line[used++]=buf[i];
         }
     }
+    /* Post after this dispatch so WPF sees the completed native transition. */
+    if (changed && desktop_owner) PostMessageW(desktop_owner,WM_APP+47,0,0);
     if (!ended) return;
     if (used) { line[used]=0; notice(line); used=0; }
     DWORD code=1; GetExitCodeProcess(child,&code);
@@ -389,10 +393,16 @@ static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
 
 static BOOL initialize(HINSTANCE h)
 {
-    wchar_t path[32768]; DWORD n=GetModuleFileNameW(NULL,path,32768);
+    wchar_t path[32768]; DWORD n=GetModuleFileNameW(h,path,32768);
     if (!n || n>=32768) return FALSE;
     wchar_t *last=wcsrchr(path,L'\\'); if (!last) return FALSE;
-    *last=0; if (!SetCurrentDirectoryW(path)) return FALSE;
+    *last=0;
+#ifdef COMPANION_DESKTOP
+    /* controller.dll lives directly under the package runtime directory. */
+    last=wcsrchr(path,L'\\'); if (!last) return FALSE;
+    *last=0;
+#endif
+    if (!SetCurrentDirectoryW(path)) return FALSE;
     nested_runtime=GetFileAttributesW(L"runtime\\sr2-eos.exe")!=INVALID_FILE_ATTRIBUTES;
     if (nested_runtime && GetFileAttributesW(L"eos.ini")==INVALID_FILE_ATTRIBUTES) {
         if (!SetCurrentDirectoryW(L"runtime")) return FALSE;

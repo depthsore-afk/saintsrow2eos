@@ -1,0 +1,13 @@
+name: Packaged Windows launcher
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check packaged first launch and shutdown
+        shell: pwsh
+        run: ./tests/windows-launch.ps1 -Archive ./SR2-EOS-Companion.zip

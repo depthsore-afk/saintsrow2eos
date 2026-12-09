@@ -6,7 +6,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
-using System.Windows.Markup;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -15,6 +15,7 @@ internal static class Desktop {
     // Load only the packaged native controller and system dependencies.
     [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern IntPtr LoadLibraryEx(string path,IntPtr file,uint flags);
+    [DllImport("kernel32",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern IntPtr AddDllDirectory(string path);
     [DllImport("kernel32")] static extern bool SetDefaultDllDirectories(uint paths);
     [DllImport("controller.dll")] static extern bool DesktopOpen(IntPtr owner);
     [DllImport("controller.dll")] static extern int DesktopState();
@@ -25,10 +26,13 @@ internal static class Desktop {
     [DllImport("controller.dll")] static extern void DesktopDispose();
 
     static Window window;
-    static readonly DispatcherTimer timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(120)};
+    const int StateChanged=0x8000+47;
+    static HwndSource source;
+    static readonly Brush InactiveStep=new SolidColorBrush(Color.FromRgb(103,85,111));
     static int previous=-1;
     static bool previouslyLinked;
     static bool opened, quitting;
+    static int visibleState=-1;
     static T Find<T>(string name) where T:class {return (T)window.FindName(name);}
     static void Show(string name,bool value){Find<FrameworkElement>(name).Visibility=value?Visibility.Visible:Visibility.Collapsed;}
     static string Read(int id){var b=new StringBuilder(512); DesktopText(id,b,b.Capacity);return b.ToString();}
@@ -38,10 +42,27 @@ internal static class Desktop {
         Refresh();
     }
     static void Click(string name,int action){Find<Button>(name).Click+=(s,e)=>Run(action);}
+    static void ValidateCode(){
+        if(!opened || (visibleState&15)!=1)return;
+        string value=Find<TextBox>("Friend").Text.Trim();
+        string own=Find<TextBox>("Mine").Text;
+        string problem=InviteCode.Problem(value,own);
+        Text("Hint",problem ?? "");
+        Show("Hint",value.Length>0 && problem!=null);
+        Find<Button>("Next").IsEnabled=problem==null && own.Length>0 && (visibleState&16)==0;
+    }
+    static IntPtr StateMessage(IntPtr hwnd,int message,IntPtr wp,IntPtr lp,ref bool handled){
+        if(message==StateChanged && opened){
+            window.Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(Refresh));
+            handled=true;
+        }
+        return IntPtr.Zero;
+    }
     static void Refresh(){
         if(!opened)return;
         int state=DesktopState(), page=state&15;
         bool busy=(state&16)!=0, linked=(state&32)!=0, stopping=(state&64)!=0;
+        visibleState=state;
         if(quitting&&!busy){window.Close();return;}
         string own=Read(111);
         if(Find<TextBox>("Mine").Text!=own)Find<TextBox>("Mine").Text=own;
@@ -50,11 +71,12 @@ internal static class Desktop {
         Show("Fetch",own.Length==0); Show("Busy",busy&&!linked&&!stopping);
         Find<ProgressBar>("Busy").IsIndeterminate=busy&&!linked&&!stopping&&SystemParameters.ClientAreaAnimation;
         Find<Button>("Settings").IsEnabled=!busy;Find<Button>("Fetch").IsEnabled=!busy;
-        Find<Button>("Copy").IsEnabled=own.Length>0;Find<Button>("Next").IsEnabled=!busy&&own.Length>0;
+        Find<Button>("Copy").IsEnabled=own.Length>0;ValidateCode();
         Find<Button>("Stop").IsEnabled=!stopping;
         if(previous!=page || previouslyLinked!=linked){
             string[] pages={"Setup","Codes","Roles","Play"};
             for(int i=0;i<pages.Length;i++)Show(pages[i],i==page);
+            for(int i=0;i<4;i++)Find<Border>("Step"+i).Background=i<=page?(Brush)window.FindResource("Gold"):InactiveStep;
             Text("Stage",new[]{"Подготовка","Приглашение","Выбор роли","Связь с другом"}[page]);
             if(SystemParameters.ClientAreaAnimation){
                 var panel=Find<StackPanel>("Panel");
@@ -65,14 +87,24 @@ internal static class Desktop {
             }
             previous=page;previouslyLinked=linked;
         }
-        if(busy)timer.Start();else timer.Stop();
+
     }
     [STAThread] static int Main(){
         try{
-            if(!SetDefaultDllDirectories(0x800)||LoadLibraryEx(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"runtime","controller.dll"),IntPtr.Zero,0x900)==IntPtr.Zero)
+            if(!SetDefaultDllDirectories(0xC00) || AddDllDirectory(AppContext.BaseDirectory)==IntPtr.Zero)throw new IOException("Не удалось настроить загрузку библиотек Windows.");
+            IntPtr controller=LoadLibraryEx(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","controller.dll")),IntPtr.Zero,0x900);
+            if(controller==IntPtr.Zero)
                 throw new IOException("Распакуйте архив целиком, включая папку runtime.");
-            using(var xaml=Assembly.GetExecutingAssembly().GetManifestResourceStream("Shell.xaml"))
-                window=(Window)XamlReader.Load(xaml);
+            NativeLibrary.SetDllImportResolver(typeof(Desktop).Assembly,(name,asm,paths)=>name=="controller.dll"?controller:IntPtr.Zero);
+            var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary {
+                Source=new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml")
+            });
+            window=new CoopWindow();
+            Find<TextBox>("Friend").TextChanged+=(s,e)=>ValidateCode();
+            Find<TextBox>("Friend").KeyDown+=(s,e)=>{
+                if(e.Key==Key.Return && Find<Button>("Next").IsEnabled){e.Handled=true;Run(221);}
+            };
             Click("Copy",113); Click("Fetch",112);Click("Next",221);Click("Import",223);
             Click("Host",115); Click("Join",116);Click("Back",222);Click("Stop",118);
             Find<Button>("Paste").Click+=(s,e)=>{
@@ -98,21 +130,25 @@ internal static class Desktop {
                     lift.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(0,TimeSpan.FromMilliseconds(130)));
                     else lift.BeginAnimation(TranslateTransform.YProperty,null);};
             }
-            timer.Tick+=(s,e)=>Refresh();
+
             window.ContentRendered+=(s,e)=>{
                 if(opened)return;
-                opened=DesktopOpen(new WindowInteropHelper(window).Handle);
+                source=(HwndSource)PresentationSource.FromVisual(window);
+                source.AddHook(StateMessage);
+                opened=DesktopOpen(source.Handle);
                 if(!opened){MessageBox.Show("Не удалось открыть модуль управления.");window.Close();return;}
                 Refresh();
 
             };
             window.Closing+=(s,e)=>{
                 if(opened&&(DesktopState()&16)!=0){
-                    e.Cancel=true;if(!quitting){quitting=true;Run(118);}timer.Start();
+                    e.Cancel=true;if(!quitting){quitting=true;Run(118);}
                 }
             };
             window.ShowDialog();
-            timer.Stop();if(opened)DesktopDispose();return 0;
+            if(source!=null && !source.IsDisposed)source.RemoveHook(StateMessage);
+            if(opened){opened=false;DesktopDispose();}
+            app.Shutdown();return 0;
         }catch(Exception e){
             MessageBox.Show("Не удалось открыть компаньон. "+e.GetBaseException().Message,"Saints Row 2");return 1;
         }

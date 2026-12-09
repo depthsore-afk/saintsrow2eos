@@ -1,10 +1,10 @@
 # Saints Row 2 EOS LAN Companion • Windows x64 prototype
 
-## WPF launcher · 0.6.0
-Requires Windows x64 with .NET Framework 4.8. Extract the **whole** archive when upgrading. The managed launcher uses runtime/controller.dll. Existing EOS configuration and the separately installed game add-on are reused.
+## Windows launcher · 0.7.0
 
-To build the WPF entry point with the .NET SDK and the .NET Framework 4.8 targeting pack, run `dotnet build src/desktop/Desktop.csproj -c Release`. Build the existing Win32 controller from an x64 Visual Studio developer prompt in src/ui using `rc /c65001 app.rc` and `cl /utf-8 /std:c11 /O2 /LD /DCOMPANION_DESKTOP ui.c app.res /link /OUT:controller.dll /MANIFEST:NO user32.lib gdi32.lib comctl32.lib comdlg32.lib`. Place controller.dll next to the bridge in runtime.
+Extract the entire ZIP into a private folder and open **SR2-Companion.exe**. The Russian desktop interface uses the Fluent theme in .NET 10 WPF. The Windows x64 runtime ships under `runtime/desktop`. To upgrade alongside a working installation, import your existing eos.ini at first launch. Keep the companion open during play.
 
+Build the desktop files with `dotnet publish src/desktop/Desktop.csproj -c Release -o package/runtime/desktop`. From an x64 Visual Studio developer prompt in src/ui, use `rc /c65001 app.rc`, then build the controller with `cl /utf-8 /std:c11 /O2 /LD /DCOMPANION_DESKTOP ui.c app.res /link /OUT:controller.dll /MANIFEST:NO user32.lib gdi32.lib comctl32.lib comdlg32.lib`. Build the top-level executable with `cl /utf-8 /O2 launcher.c app.res /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:SR2-Companion.exe user32.lib`. Place controller.dll in package/runtime alongside the existing bridge.
 
 ## Guided launcher (0.4.0)
 
