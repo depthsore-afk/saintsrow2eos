@@ -40,11 +40,11 @@ jobs:
           }
           Copy-Item src/tauri/QUICKSTART_RU.md package
           Compress-Archive -Path package/* -DestinationPath SR2-EOS-Companion-Tauri.zip
-      - name: Check packaged UI startup and shutdown
-        shell: pwsh
-        run: ./src/tauri/smoke.ps1 -Executable ./package/SR2-Companion.exe
       - uses: actions/upload-artifact@v6
         with:
           name: SR2-EOS-Companion-Tauri
           path: SR2-EOS-Companion-Tauri.zip
           if-no-files-found: error
+      - name: Check packaged UI startup and shutdown
+        shell: pwsh
+        run: ./src/tauri/smoke.ps1 -Executable ./package/SR2-Companion.exe
