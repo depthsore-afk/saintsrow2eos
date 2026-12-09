@@ -9,7 +9,7 @@
 #include "ids.h"
 
 static HINSTANCE instance;
-static HWND main_window;
+static HWND main_window, desktop_owner;
 static HANDLE child, input, output;
 static HFONT heading;
 static HBRUSH paper;
@@ -304,7 +304,7 @@ static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
         wchar_t existing[5][256];
         page=read_settings(L".\\eos.ini",existing)?CODES_PAGE:SETUP_PAGE;
         controls();
-        if (page==CODES_PAGE) PostMessageW(w,WM_COMMAND,FETCH,0);
+        if (!desktop_owner && page==CODES_PAGE) PostMessageW(w,WM_COMMAND,FETCH,0);
         return TRUE;
     }
     case WM_DRAWITEM: {
@@ -371,8 +371,8 @@ static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
             return TRUE;
         }
         case IMPORT: case SETTINGS:
-            if ((LOWORD(wp)==IMPORT && import_settings(w)) ||
-                (LOWORD(wp)==SETTINGS && DialogBoxW(instance,MAKEINTRESOURCEW(SETTINGS),w,settings)==1)) {
+            if ((LOWORD(wp)==IMPORT && import_settings(desktop_owner?desktop_owner:w)) ||
+                (LOWORD(wp)==SETTINGS && DialogBoxW(instance,MAKEINTRESOURCEW(SETTINGS),desktop_owner?desktop_owner:w,settings)==1)) {
                 SetDlgItemTextW(w,SELF,L"");page=CODES_PAGE;controls();start(FETCH);
             }
             return TRUE;
@@ -387,20 +387,60 @@ static INT_PTR CALLBACK dialog(HWND w,UINT m,WPARAM wp,LPARAM lp)
     return FALSE;
 }
 
-int WINAPI WinMain(HINSTANCE h,HINSTANCE previous,LPSTR args,int show)
+static BOOL initialize(HINSTANCE h)
 {
-    (void)previous; (void)args; (void)show;
     wchar_t path[32768]; DWORD n=GetModuleFileNameW(NULL,path,32768);
-    if (!n || n>=32768) return 1;
-    wchar_t *last=wcsrchr(path,L'\\'); if (!last) return 1;
-    *last=0; if (!SetCurrentDirectoryW(path)) return 1;
+    if (!n || n>=32768) return FALSE;
+    wchar_t *last=wcsrchr(path,L'\\'); if (!last) return FALSE;
+    *last=0; if (!SetCurrentDirectoryW(path)) return FALSE;
     nested_runtime=GetFileAttributesW(L"runtime\\sr2-eos.exe")!=INVALID_FILE_ATTRIBUTES;
     if (nested_runtime && GetFileAttributesW(L"eos.ini")==INVALID_FILE_ATTRIBUTES) {
-        if (!SetCurrentDirectoryW(L"runtime")) return 1;
+        if (!SetCurrentDirectoryW(L"runtime")) return FALSE;
         nested_runtime=FALSE;
     }
     INITCOMMONCONTROLSEX cc={sizeof cc,ICC_STANDARD_CLASSES|ICC_PROGRESS_CLASS}; InitCommonControlsEx(&cc);
     instance=h; paper=CreateSolidBrush(RGB(250,250,250));
+    return TRUE;
+}
+
+#ifdef COMPANION_DESKTOP
+/* WPF and the existing state machine share the same Windows dispatcher thread. */
+__declspec(dllexport) BOOL DesktopOpen(HWND owner)
+{
+    HMODULE h=NULL;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCWSTR)DesktopOpen,&h) || !initialize(h)) return FALSE;
+    desktop_owner=owner;
+    if (!CreateDialogParamW(h,MAKEINTRESOURCEW(MAIN),owner,dialog,0)) return FALSE;
+    if (page==CODES_PAGE) start(FETCH);
+    return TRUE;
+}
+__declspec(dllexport) int DesktopState(void)
+{
+    return (int)page | (child?16:0) | (linked?32:0) | (disconnecting?64:0);
+}
+__declspec(dllexport) void DesktopText(int id,wchar_t *buffer,int length)
+{
+    GetDlgItemTextW(main_window,id,buffer,length);
+}
+__declspec(dllexport) void DesktopAction(int id,const wchar_t *friend_code)
+{
+    if (friend_code) SetDlgItemTextW(main_window,FRIEND,friend_code);
+    if (child && id!=COPY_ID && id!=STOP) return;
+    SendMessageW(main_window,WM_COMMAND,id,0);
+}
+__declspec(dllexport) void DesktopDispose(void)
+{
+    if (child) return;
+    DestroyWindow(main_window); DeleteObject(heading); DeleteObject(paper);
+}
+#else
+int WINAPI WinMain(HINSTANCE h,HINSTANCE prev,LPSTR args,int show)
+{
+    (void)prev; (void)args; (void)show;
+    if (!initialize(h)) return 1;
     INT_PTR r=DialogBoxW(h,MAKEINTRESOURCEW(MAIN),NULL,dialog);
     DeleteObject(heading); DeleteObject(paper); return r<0;
 }
+
+#endif

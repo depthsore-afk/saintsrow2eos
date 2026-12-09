@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>SR2-Companion</AssemblyName>
+    <ApplicationManifest>../ui/app.manifest</ApplicationManifest>
+    <ApplicationIcon>../ui/companion.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="WindowsBase"/><Reference Include="PresentationCore"/>
+    <Reference Include="PresentationFramework"/><Reference Include="System.Xaml"/>
+    <EmbeddedResource Include="Shell.xaml" LogicalName="Shell.xaml"/>
+  </ItemGroup>
+</Project>
