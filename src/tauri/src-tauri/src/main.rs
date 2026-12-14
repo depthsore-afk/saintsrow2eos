@@ -24,6 +24,7 @@ struct Status {
 }
 struct Session {
     child: Child,
+    stop_deadline: Option<Instant>,
     lines: mpsc::Receiver<String>,
 }
 #[derive(Default)]
@@ -43,8 +44,32 @@ fn player_code(value: &str) -> bool {
 }
 
 impl Bridge {
+    fn disconnect(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            session.child.stdin.take();
+            session.stop_deadline.get_or_insert_with(|| Instant::now() + Duration::from_secs(3));
+            self.status.phase = "stopping".into();
+            self.status.route.clear();
+            self.status.detail.clear();
+        }
+    }
+
     fn update(&mut self) {
         let Some(session) = self.session.as_mut() else { return };
+        if session.stop_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            match session.child.try_wait() {
+                Ok(Some(_)) => {}
+                Ok(None) if session.child.kill().is_ok() => return,
+                _ => {
+                    self.status.phase = "error".into();
+                    self.status.detail = "Не удалось отключиться. Закройте компаньон и повторите попытку.".into();
+                    return;
+                }
+            }
+            self.session = None;
+            self.status.phase = "idle".into();
+            return;
+        }
         let mut drained = false;
         for _ in 0..128 {
             let line = match session.lines.try_recv() {
@@ -52,7 +77,7 @@ impl Bridge {
                 Err(mpsc::TryRecvError::Disconnected) => { drained = true; break; }
                 Err(mpsc::TryRecvError::Empty) => break,
             };
-            if self.status.phase == "stopping" { continue; }
+            if session.stop_deadline.is_some() { continue; }
             if let Some(code) = line.strip_prefix("Your player ID: ").filter(|code| player_code(code)) {
                 self.status.code = code.into();
             } else if line.starts_with("Peer connected.") {
@@ -110,7 +135,7 @@ impl Bridge {
         self.status.mode = role.into();
         self.status.detail.clear();
         self.status.route.clear();
-        self.session = Some(Session { child, lines });
+        self.session = Some(Session { child, lines, stop_deadline: None });
         Ok(())
     }
 }
@@ -131,10 +156,7 @@ fn start(role: String, friend: String, state: AppState<'_>) -> Result<(), String
 #[tauri::command]
 fn stop(state: AppState<'_>) -> Result<(), String> {
     let mut bridge = state.lock().map_err(|e| e.to_string())?;
-    if let Some(session) = bridge.session.as_mut() {
-        session.child.stdin.take();
-        bridge.status.phase = "stopping".into();
-    }
+    bridge.disconnect();
     Ok(())
 }
 fn valid_settings(bytes: &[u8]) -> bool {
@@ -181,10 +203,16 @@ async fn import_settings(state: AppState<'_>) -> Result<bool, String> {
     Ok(true)
 }
 
+#[tauri::command]
+fn screen_ready(window: tauri::Window, configured: bool) -> Result<(), String> {
+    let title = if configured { "Компаньон · Совместная игра" } else { "Компаньон · Настройка" };
+    window.set_title(title).map_err(|error| error.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Mutex::new(Bridge::default()))
-        .invoke_handler(tauri::generate_handler![snapshot, start, stop, import_settings])
+        .invoke_handler(tauri::generate_handler![snapshot, start, stop, import_settings, screen_ready])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 let state = window.state::<Mutex<Bridge>>();
@@ -198,7 +226,6 @@ fn main() {
                             thread::sleep(Duration::from_millis(25));
                         }
                         let _ = session.child.kill();
-                        let _ = session.child.wait();
                     }
                 };
             }
@@ -227,10 +254,12 @@ mod tests {
     fn presents_waiting_connected_and_reconnected_states() {
         let child = Command::new("cmd.exe").args(["/C", "exit", "0"]).spawn().unwrap();
         let (sender, lines) = mpsc::channel();
-        let mut bridge = Bridge {session: Some(Session { child, lines }), ..Bridge::default()};
+        let mut bridge = Bridge {session: Some(Session { child, lines, stop_deadline: None }), ..Bridge::default()};
         for (line, phase) in [
             ("SR2 EOS adapter: ready", "waiting"),
             ("Refreshing peer connection.", "waiting"),
+            ("Peer connected. Open LAN co-op on both PCs.", "connected"),
+            ("EOS peer closed: 3", "waiting"),
             ("Peer connected. Open LAN co-op on both PCs.", "connected"),
             ("Lost peer heartbeat. Waiting for reconnection.", "waiting"),
             ("Peer connected. Open LAN co-op on both PCs.", "connected"),
@@ -240,5 +269,29 @@ mod tests {
             assert_eq!(bridge.status.phase, phase);
         }
         bridge.session.as_mut().unwrap().child.wait().unwrap();
+    }
+
+    #[test]
+    fn stalled_disconnect_releases_session_and_allows_restart() {
+        let mut bridge = Bridge::default();
+        for _ in 0..2 {
+            let child = Command::new("ping.exe")
+                .args(["-n", "30", "127.0.0.1"])
+                .stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            let (sender, lines) = mpsc::channel();
+            bridge.session = Some(Session { child, lines, stop_deadline: None });
+            bridge.disconnect();
+            sender.send("Peer connected.".into()).unwrap();
+            bridge.update();
+            assert_eq!(bridge.status.phase, "stopping");
+            bridge.session.as_mut().unwrap().stop_deadline = Some(Instant::now());
+            for _ in 0..100 {
+                bridge.update();
+                if bridge.session.is_none() { break; }
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert!(bridge.session.is_none());
+            assert_eq!(bridge.status.phase, "idle");
+        }
     }
 }

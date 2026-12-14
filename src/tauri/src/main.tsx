@@ -9,7 +9,6 @@ const initial: Status = {configured:false,code:"",phase:"",mode:"",detail:"",rou
 function App() {
   const [status, setStatus] = useState(initial);
   const [friend, setFriend] = useState("");
-  const [role, setRole] = useState<"host"|"join">("host");
   const [settings, setSettings] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -28,10 +27,21 @@ function App() {
       if (alive) timer = setTimeout(refresh, 300);
     }
     void invoke<Status>("snapshot").then(s => {
-      if (alive && s.configured) return invoke("start",{role:"id", friend:""});
+      if (alive && s.configured && s.phase === "idle" && !s.code) return invoke("start",{role:"id", friend:""});
     }).catch(e => { if (alive) setError(String(e)); }).finally(() => { if (alive) void refresh(); });
     return () => { alive = false; clearTimeout(timer); };
   }, []);
+
+  const loaded = Boolean(status.phase);
+  useEffect(() => {
+    if (!loaded) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.querySelector(".content button")) {
+        void invoke("screen_ready", {configured: status.configured}).catch(() => {});
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [loaded, status.configured]);
 
   useEffect(() => {
     setWait(0);
@@ -56,7 +66,7 @@ function App() {
     : "Играть с другом";
   const introduction = active
     ? status.phase === "connected"
-      ? role === "host" ? "Создайте кампанию по локальной сети в игре." : "Выберите кампанию друга в списке локальных игр."
+      ? status.mode === "host" ? "Создайте кампанию по локальной сети в игре." : "Выберите кампанию друга в списке локальных игр."
       : "Другу нужно ввести ваш код и выбрать вторую роль."
     : !status.phase ? "Загружаем настройки…" : status.configured
       ? "Обменяйтесь кодами и выберите, кто создаёт игру."
@@ -78,7 +88,7 @@ function App() {
       </div>
       <section key={active ? "link" : status.configured ? "codes" : "setup"} className="panel content" aria-label="Совместная игра">
       {!status.phase ? <div className="loading" role="status" aria-label="Загрузка"/> : active ? <div className="space-y-4">
-        <p aria-live="polite">{status.phase === "connected" ? (status.route === "direct" ? "Прямое соединение" : status.route === "relay" ? "Через сервер Epic" : "Соединение активно") : wait >= 25 ? "Проверьте, что у друга запущен компаньон и оба ввели код друг друга. Повторяем подключение автоматически." : status.detail || "Устанавливаем соединение…"}</p>
+        <p aria-live="polite">{status.phase === "connected" ? (status.route === "direct" ? "Прямое соединение" : status.route === "relay" ? "Через сервер Epic" : "Соединение активно") : wait >= 25 ? "Проверьте, что у друга запущен компаньон и оба ввели код друг друга. Повторяем подключение автоматически." : status.phase === "stopping" ? "Закрываем соединение…" : status.detail || "Устанавливаем соединение…"}</p>
         <button className="quiet" onClick={() => void act("stop")} disabled={pending || status.phase === "stopping"}>Отключиться</button>
       </div> : !status.configured ? <div className="space-y-4">
         <p>Выберите файл eos.ini из вашей рабочей папки компаньона.</p>
@@ -93,7 +103,7 @@ function App() {
         <div><label htmlFor="friend">Код друга</label><input id="friend" autoComplete="off" spellCheck={false} value={friend} maxLength={64} onChange={event => setFriend(event.target.value)} placeholder="Вставьте код друга"/>
           {friend.trim() && !valid && <p className="validation">{friend.trim().toLowerCase() === status.code.toLowerCase() ? "Это ваш код. Вставьте код друга." : "Код состоит из 32 символов, от 0 до 9 и от A до F."}</p>}</div>
         <div className="actions">
-          {(["host","join"] as const).map(value => <button key={value} className={value === "host" ? "primary" : "quiet"} disabled={busy || pending || !valid || !status.code} onClick={() => {setRole(value); void act("start",{role:value, friend:friend.trim()});}}>{value === "host" ? "Создать кампанию" : "Присоединиться"}</button>)}
+          {(["host","join"] as const).map(value => <button key={value} className={value === "host" ? "primary" : "quiet"} disabled={busy || pending || !valid || !status.code} onClick={() => {void act("start",{role:value, friend:friend.trim()});}}>{value === "host" ? "Создать кампанию" : "Присоединиться"}</button>)}
         </div>
       </div>}
       {(error || status.phase === "error") && <p role="alert" className="validation error">{error || status.detail || "Сетевой мост завершился. Проверьте комплект файлов и повторите попытку."}</p>}

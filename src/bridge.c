@@ -137,10 +137,14 @@ static void EOS_CALL requested(const EOS_P2P_OnIncomingConnectionRequestInfo *in
         puts("Accepted friend request");
 }
 
+static int peer_closed;
+
 static void EOS_CALL closed(const EOS_P2P_OnRemoteConnectionClosedInfo *info)
 {
-    if (info->LocalUserId == local && info->RemoteUserId == peer)
+    if (info->LocalUserId == local && info->RemoteUserId == peer) {
+        peer_closed = 1;
         printf("EOS peer closed: %d\n", (int)info->Reason);
+    }
 }
 
 static void EOS_CALL route_changed(const EOS_P2P_OnPeerConnectionEstablishedInfo *info)
@@ -180,6 +184,17 @@ static int pair(Tunnel *t, unsigned side)
         int incoming=0;
         tick();
         ULONGLONG now = GetTickCount64();
+        /* Reset before draining packets so a rapid reconnect emits a fresh ready event. */
+        if (connected && (peer_closed || now - last_peer > 12000)) {
+            if (!peer_closed) puts("Lost peer heartbeat. Waiting for reconnection.");
+            if (fine_timer) timeEndPeriod(1);
+            fine_timer = 0;
+            connected = 0;
+            next_hello = now;
+            retry_at = now + 45000;
+            assembly.pending=0;
+        }
+        peer_closed = 0;
         if (!connected && now >= retry_at) {
             puts("Refreshing peer connection.");
             EOS_P2P_CloseConnection(p2p, &close);
@@ -234,15 +249,6 @@ static int pair(Tunnel *t, unsigned side)
                 if (target) { memcpy(target, ip, length); t->send(t->session, target); ++received; }
                 else ++dropped;
             }
-        }
-        if (connected && now - last_peer > 12000) {
-            puts("Lost peer heartbeat. Waiting for reconnection.");
-            if (fine_timer) timeEndPeriod(1);
-            fine_timer = 0;
-            connected = 0;
-            next_hello = now;
-            retry_at = now + 45000;
-            assembly.pending=0;
         }
         for (int i = 0; i < 128; ++i) {
             DWORD length;

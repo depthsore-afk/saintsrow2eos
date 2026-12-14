@@ -7,22 +7,20 @@ if (!(Get-ChildItem $runtime -Filter msedgewebview2.exe -Recurse -ErrorAction Si
     $setup = Start-Process $installer -ArgumentList '/silent', '/install' -Wait -PassThru
     if ($setup.ExitCode -ne 0) { throw "WebView2 install failed ($($setup.ExitCode))" }
 }
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
 $process = Start-Process -FilePath (Resolve-Path $Executable) -PassThru
 try {
-    node "$PSScriptRoot/smoke.mjs"
-    if ($LASTEXITCODE) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(35)
+    do {
         $process.Refresh()
-        Write-Host "Exited=$($process.HasExited) Window=$($process.MainWindowTitle)"
-        Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id,Path | Format-Table
-        throw 'WebView setup check failed'
-    }
-    $process.Refresh()
+        if ($process.HasExited) { throw "Early exit ($($process.ExitCode))" }
+        if ($process.MainWindowTitle -eq 'Компаньон · Настройка') { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($process.MainWindowTitle -ne 'Компаньон · Настройка') { throw 'Setup screen did not signal readiness' }
     $null = $process.Handle
     if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000) -or $process.ExitCode -ne 0) {
         throw 'Tauri did not close cleanly'
     }
 } finally {
     if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
-    Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 }
