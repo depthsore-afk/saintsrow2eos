@@ -13,6 +13,9 @@ typedef int (WSAAPI *GameSend)(SOCKET,const char *,int,int,const struct sockaddr
 static GameSend game_send;
 static DWORD peer_ip;
 static MIB_IPADDRTABLE *interfaces;
+static SRWLOCK route_lock = SRWLOCK_INIT;
+static ULONGLONG refresh_at;
+static LONG initialized;
 
 /* Only categories and Winsock result codes are written. No payloads or addresses. */
 static HANDLE report=INVALID_HANDLE_VALUE;
@@ -38,13 +41,65 @@ static void open_report(void)
 
 static int is_broadcast(DWORD dest)
 {
-    if (dest == INADDR_BROADCAST) return 1;
+    if (dest == INADDR_BROADCAST || dest == 0x0acb4803u) return 1;
     if (!(dest & 1) || !interfaces) return 0;
     for (DWORD i=0;i<interfaces->dwNumEntries;++i) {
         const MIB_IPADDRROW *ip=&interfaces->table[i];
         if (subnet_broadcast(dest,ntohl(ip->dwAddr),ntohl(ip->dwMask))) return 1;
     }
     return 0;
+}
+
+static DWORD find_peer(void)
+{
+    NET_LUID luid;
+    NET_IFINDEX index;
+    if (ConvertInterfaceAliasToLuid(L"SR2 EOS",&luid) || ConvertInterfaceLuidToIndex(&luid,&index)) return 0;
+    MIB_UNICASTIPADDRESS_TABLE *ips;
+    if (GetUnicastIpAddressTable(AF_INET,&ips)) return 0;
+    DWORD target = 0;
+    for (ULONG i=0;i<ips->NumEntries;++i) {
+        MIB_UNICASTIPADDRESS_ROW *ip=&ips->Table[i];
+        if (ip->InterfaceIndex==index && ip->OnLinkPrefixLength==30) {
+            DWORD local_ip=ntohl(ip->Address.Ipv4.sin_addr.s_addr);
+            target=tunnel_peer(local_ip);
+            if (target) break;
+        }
+    }
+    FreeMibTable(ips);
+    return target;
+}
+
+/* Refresh lazily. Ordinary traffic to the tunnel peer needs no adapter lookup. */
+static DWORD discovery_target(DWORD address, int *alias)
+{
+    ULONGLONG now = GetTickCount64();
+    AcquireSRWLockShared(&route_lock);
+    if (now >= refresh_at) {
+        ReleaseSRWLockShared(&route_lock);
+        AcquireSRWLockExclusive(&route_lock);
+        if (now >= refresh_at) {
+            DWORD target = find_peer();
+            if (target != peer_ip || !refresh_at)
+                note(target ? "tunnel ready\r\n" : "waiting for SR2 EOS adapter\r\n");
+            peer_ip = target;
+            refresh_at = now + 1000;
+            ULONG bytes = 0;
+            if (GetIpAddrTable(NULL,&bytes,FALSE) == ERROR_INSUFFICIENT_BUFFER) {
+                MIB_IPADDRTABLE *table = HeapAlloc(GetProcessHeap(),0,bytes);
+                if (table && GetIpAddrTable(table,&bytes,FALSE) == NO_ERROR) {
+                    if (interfaces) HeapFree(GetProcessHeap(),0,interfaces);
+                    interfaces = table;
+                } else if (table) HeapFree(GetProcessHeap(),0,table);
+            }
+        }
+        ReleaseSRWLockExclusive(&route_lock);
+        AcquireSRWLockShared(&route_lock);
+    }
+    *alias = guest_alias(peer_ip, advertised_host, address);
+    DWORD result = (*alias || is_broadcast(address)) ? peer_ip : 0;
+    ReleaseSRWLockShared(&route_lock);
+    return result;
 }
 
 static int WSAAPI lan_send(SOCKET s,const char *buf,int len,int flags,const struct sockaddr *to,int size)
@@ -55,13 +110,16 @@ static int WSAAPI lan_send(SOCKET s,const char *buf,int len,int flags,const stru
     if (to && size == sizeof dst && to->sa_family == AF_INET) {
         dst=*(const struct sockaddr_in *)to;
         DWORD address=ntohl(dst.sin_addr.s_addr);
-        if (address==peer_ip) kind=PEER;
-        else if ((advertised_host && address==advertised_host) || is_broadcast(address)) {
+        int alias = 0;
+        DWORD target = 0;
+        if (tunnel_peer(address)) kind=PEER;
+        else if (((address & 1) || address == advertised_host) &&
+                 (target = discovery_target(address, &alias)) != 0) {
             int type, optlen=sizeof type;
             if (getsockopt(s,SOL_SOCKET,SO_TYPE,(char *)&type,&optlen)==0 && type==SOCK_DGRAM) {
-                dst.sin_addr.s_addr=htonl(peer_ip);
+                dst.sin_addr.s_addr=htonl(target);
                 to=(const struct sockaddr *)&dst;
-                kind=advertised_host && address==advertised_host ? ADVERTISED : DISCOVERY;
+                kind=alias ? ADVERTISED : DISCOVERY;
             }
         } else if ((address>>24)==10 || (address>>20)==0xac1 || (address>>16)==0xc0a8)
             kind=PRIVATE_LAN;
@@ -86,25 +144,10 @@ __declspec(dllexport) void InitializeASI(void)
     if (!length || length>=MAX_PATH) return;
     wchar_t *base_name = wcsrchr(exe,L'\\');
     if (!base_name || _wcsicmp(base_name+1,L"sr2_pc.exe")) return;
+    if (InterlockedCompareExchange(&initialized,1,0)) return;
     open_report();
-    NET_LUID luid;
-    NET_IFINDEX index;
-    if (ConvertInterfaceAliasToLuid(L"SR2 EOS",&luid) || ConvertInterfaceLuidToIndex(&luid,&index)) { note("adapter missing\r\n"); return; }
-    MIB_UNICASTIPADDRESS_TABLE *ips;
-    if (GetUnicastIpAddressTable(AF_INET,&ips)) return;
-    for (ULONG i=0;i<ips->NumEntries;++i) {
-        MIB_UNICASTIPADDRESS_ROW *ip=&ips->Table[i];
-        if (ip->InterfaceIndex==index && ip->OnLinkPrefixLength==30) {
-            DWORD local_ip=ntohl(ip->Address.Ipv4.sin_addr.s_addr);
-            peer_ip=tunnel_peer(local_ip);
-            if (peer_ip) break;
-        }
-    }
-    FreeMibTable(ips);
-    if (!peer_ip) { note("tunnel address missing\r\n"); return; }
-
     /* Optional alias on the joining PC, beside the game executable. */
-    if (peer_ip==0x0acb4801u) {
+    {
         const wchar_t filename[]=L"SR2-EOS-LAN.ini";
         if ((size_t)(base_name+1-exe)+sizeof filename/sizeof *filename<=MAX_PATH) {
             wcscpy(base_name+1,filename);
@@ -115,7 +158,7 @@ __declspec(dllexport) void InitializeASI(void)
                 DWORD ip=ntohl(parsed.s_addr);
                 if (ip && (ip>>24)!=127 && (ip>>24)<224 && !tunnel_peer(ip)) {
                     advertised_host=ip;
-                    note("server alias enabled on guest\r\n");
+                    note("server alias configured for guest\r\n");
                 }
             }
         }
@@ -139,12 +182,6 @@ __declspec(dllexport) void InitializeASI(void)
             if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
                     (LPCWSTR)lan_send,&pinned)) return;
             if (!VirtualProtect(slot,sizeof *slot,PAGE_READWRITE,&protection)) return;
-            ULONG bytes=0;
-            if (GetIpAddrTable(NULL,&bytes,FALSE)==ERROR_INSUFFICIENT_BUFFER) {
-                MIB_IPADDRTABLE *table=HeapAlloc(GetProcessHeap(),0,bytes);
-                if (table && GetIpAddrTable(table,&bytes,FALSE)==NO_ERROR) interfaces=table;
-                else if (table) HeapFree(GetProcessHeap(),0,table);
-            }
             game_send=original;
             void *previous=InterlockedCompareExchangePointer((void * volatile *)&slot->u1.Function,(void *)lan_send,(void *)original);
             VirtualProtect(slot,sizeof *slot,protection,&protection);

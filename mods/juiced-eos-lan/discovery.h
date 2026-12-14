@@ -11,3 +11,8 @@ static uint32_t tunnel_peer(uint32_t local)
     if (local == 0x0acb4802u) return 0x0acb4801u;
     return 0;
 }
+
+static int guest_alias(uint32_t peer, uint32_t configured, uint32_t destination)
+{
+    return peer == 0x0acb4801u && configured && destination == configured;
+}

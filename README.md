@@ -60,7 +60,7 @@ Wait for **Peer connected** on both PCs. Launch the game normally on each PC. Th
 
 In an x64 Native Tools Command Prompt for Visual Studio 2022, set EOS_SDK to Epic's SDK directory (containing Include and Lib), and WINTUN_INCLUDE to the include directory from [Wintun 0.14.1](https://www.wintun.net/). Run from the source directory:
 
-    cl /nologo /std:c11 /O2 /W4 /I"%EOS_SDK%\Include" /I"%WINTUN_INCLUDE%" bridge.c tunnel.c /Fe:sr2-eos.exe /link /LIBPATH:"%EOS_SDK%\Lib" EOSSDK-Win64-Shipping.lib iphlpapi.lib ws2_32.lib
+    cl /nologo /std:c11 /O2 /W4 /I"%EOS_SDK%\Include" /I"%WINTUN_INCLUDE%" bridge.c tunnel.c /Fe:sr2-eos.exe /link /LIBPATH:"%EOS_SDK%\Lib" EOSSDK-Win64-Shipping.lib iphlpapi.lib ws2_32.lib winmm.lib
 
 Build packet-test.c separately with a C11 compiler and run it to verify the packet filter. Wintun's binary license is included. This is an independent companion.
 

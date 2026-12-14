@@ -1,5 +1,6 @@
 #include "tunnel.h"
 #include "packet.h"
+#include <mmsystem.h>
 #include "eos_sdk.h"
 #include "eos_connect.h"
 #include "eos_p2p.h"
@@ -170,6 +171,7 @@ static int pair(Tunnel *t, unsigned side)
     ULONGLONG retry_at = GetTickCount64() + 45000;
     EOS_P2P_CloseConnectionOptions close = {EOS_P2P_CLOSECONNECTION_API_LATEST, local, peer, &socket_id};
     int connected = 0;
+    int fine_timer = 0;
     Assembly assembly = {0};
     HANDLE readable=t->read_event(t->session);
     uint32_t sequence=0;
@@ -221,6 +223,8 @@ static int pair(Tunnel *t, unsigned side)
                 last_peer = now;
                 if (!connected) {
                     puts("Peer connected. Open LAN co-op on both PCs.");
+                    /* Limit finer scheduling to active gameplay. */
+                    fine_timer = timeBeginPeriod(1) == TIMERR_NOERROR;
                     next_hello = now;
                 }
                 connected = 1;
@@ -233,6 +237,8 @@ static int pair(Tunnel *t, unsigned side)
         }
         if (connected && now - last_peer > 12000) {
             puts("Lost peer heartbeat. Waiting for reconnection.");
+            if (fine_timer) timeEndPeriod(1);
+            fine_timer = 0;
             connected = 0;
             next_hello = now;
             retry_at = now + 45000;
@@ -261,8 +267,9 @@ static int pair(Tunnel *t, unsigned side)
             next_status = now + 10000;
         }
         /* Tick EOS immediately after enqueueing a LAN burst, before waiting for more input. */
-        if (incoming<128 && sent==sent_before) WaitForSingleObject(readable,connected?2:10);
+        if (incoming<128 && sent==sent_before) WaitForSingleObject(readable,connected?1:10);
     }
+    if (fine_timer) timeEndPeriod(1);
     if (req_id) EOS_P2P_RemoveNotifyPeerConnectionRequest(p2p, req_id);
     if (route_id) EOS_P2P_RemoveNotifyPeerConnectionEstablished(p2p,route_id);
     if (end_id) EOS_P2P_RemoveNotifyPeerConnectionClosed(p2p, end_id);
