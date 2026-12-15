@@ -1,6 +1,8 @@
 #pragma once
 #include "wintun.h"
 typedef struct {
+    HMODULE library;
+    HANDLE instance;
     WINTUN_ADAPTER_HANDLE adapter;
     WINTUN_SESSION_HANDLE session;
     WINTUN_CREATE_ADAPTER_FUNC *create;

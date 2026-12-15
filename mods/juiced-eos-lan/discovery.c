@@ -52,19 +52,19 @@ static int is_broadcast(DWORD dest)
 
 static DWORD find_peer(void)
 {
-    NET_LUID luid;
-    NET_IFINDEX index;
-    if (ConvertInterfaceAliasToLuid(L"SR2 EOS",&luid) || ConvertInterfaceLuidToIndex(&luid,&index)) return 0;
     MIB_UNICASTIPADDRESS_TABLE *ips;
     if (GetUnicastIpAddressTable(AF_INET,&ips)) return 0;
     DWORD target = 0;
     for (ULONG i=0;i<ips->NumEntries;++i) {
         MIB_UNICASTIPADDRESS_ROW *ip=&ips->Table[i];
-        if (ip->InterfaceIndex==index && ip->OnLinkPrefixLength==30) {
-            DWORD local_ip=ntohl(ip->Address.Ipv4.sin_addr.s_addr);
-            target=tunnel_peer(local_ip);
-            if (target) break;
-        }
+        if (ip->OnLinkPrefixLength != 30 || ip->DadState != IpDadStatePreferred) continue;
+        DWORD candidate = tunnel_peer(ntohl(ip->Address.Ipv4.sin_addr.s_addr));
+        if (!candidate) continue;
+        wchar_t alias[IF_MAX_STRING_SIZE + 1];
+        if (ConvertInterfaceLuidToAlias(&ip->InterfaceLuid, alias, IF_MAX_STRING_SIZE + 1)
+            || !tunnel_name(alias)) continue;
+        if (target) { target = 0; break; } /* Ambiguous route. */
+        target = candidate;
     }
     FreeMibTable(ips);
     return target;

@@ -25,10 +25,13 @@ typedef struct {
     uint8_t bytes[BRIDGE_MTU];
     uint32_t sequence;
     int pending;
+    uint64_t started;
 } Assembly;
 
-static size_t assemble(Assembly *a, const uint8_t *frame, size_t size)
+static size_t assemble(Assembly *a, const uint8_t *frame, size_t size, uint64_t now)
 {
+    int pending = a->pending;
+    a->pending = 0; /* Ordered stream: any intervening frame invalidates the first piece. */
     if (size <= FRAGMENT_HEADER) return 0;
     uint32_t sequence;
     memcpy(&sequence, frame+1, sizeof sequence);
@@ -37,9 +40,10 @@ static size_t assemble(Assembly *a, const uint8_t *frame, size_t size)
         memcpy(a->bytes, frame+FRAGMENT_HEADER, n);
         a->sequence=sequence;
         a->pending=1;
-    } else if (frame[0]==1 && a->pending && sequence==a->sequence && n<=BRIDGE_MTU-FRAGMENT_DATA) {
+        a->started=now;
+    } else if (frame[0]==1 && pending && now - a->started <= 5000 &&
+               sequence==a->sequence && n<=BRIDGE_MTU-FRAGMENT_DATA) {
         memcpy(a->bytes+FRAGMENT_DATA, frame+FRAGMENT_HEADER, n);
-        a->pending=0;
         return FRAGMENT_DATA+n;
     }
     return 0;

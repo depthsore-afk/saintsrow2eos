@@ -15,6 +15,7 @@ internal static class Install
             if (drive.DriveType != DriveType.Fixed || !drive.IsReady) continue;
             foreach (var relative in new[] {
                 @"GOG Games\Saints Row 2", @"Games\Saints Row 2",
+                @"Program Files\GOG Galaxy\Games\Saints Row 2",
                 @"Program Files (x86)\GOG Galaxy\Games\Saints Row 2",
                 @"SteamLibrary\steamapps\common\Saints Row 2",
                 @"Program Files (x86)\Steam\steamapps\common\Saints Row 2" })

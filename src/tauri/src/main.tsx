@@ -10,6 +10,8 @@ function bridgeError(message: string) {
   if (message.startsWith("Choose host")) return "Вы выбрали одинаковые роли. Один создаёт кампанию, второй присоединяется.";
   if (message.startsWith("Peer version")) return "Установите одинаковую версию компаньона на обоих ПК.";
   if (message.startsWith("Enter your friend")) return "Проверьте код друга. После переустановки Windows код может измениться.";
+  if (message.startsWith("Another SR2 bridge")) return "Уже запущен другой сетевой мост. Закройте второй компаньон и повторите попытку.";
+  if (message.startsWith("EOS listener unavailable")) return "Не удаётся принимать подключения EOS. Проверьте сеть и повторите попытку.";
   if (message.startsWith("Virtual adapter") || message.startsWith("Adapter ")) return "Ошибка адаптера. Проверьте wintun.dll и права администратора. " + message;
   if (message.startsWith("EOS authentication timed out")) return "Время входа в EOS истекло. Проверьте интернет и настройки eos.ini.";
   if (message.startsWith("EOS Connect login") || message.startsWith("Create product") || message.startsWith("Create device"))
@@ -45,10 +47,8 @@ function App() {
             setPollError("");
             const autoLogin = first && next.configured && next.phase === "idle" && !next.code;
             first = false;
-            if (autoLogin) {
-              setStatus(next);
-              await act("start", {role:"id", friend:""});
-            } else setStatus(next);
+            setStatus(next);
+            if (autoLogin) await act("start", {role:"id", friend:""});
           }
         }
       } catch (e) {
@@ -86,8 +86,10 @@ function App() {
     setError("");
     try {
       await invoke(command, args);
-      setStatus(await invoke("snapshot"));
-      setPollError("");
+      try {
+        setStatus(await invoke("snapshot"));
+        setPollError("");
+      } catch (e) { setPollError(String(e)); }
     } catch (e) { setError(String(e)); }
     finally { action.current++; setPending(false); }
   }

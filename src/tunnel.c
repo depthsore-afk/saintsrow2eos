@@ -5,9 +5,13 @@
 
 int start_tunnel(Tunnel *t, unsigned address)
 {
+    /* Concurrent bridges would install conflicting routes for the same /30. */
+    t->instance = CreateMutexW(NULL, FALSE, L"Local\\SR2-EOS-LAN-Bridge");
+    if (!t->instance || GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     HMODULE dll = LoadLibraryExW(L"wintun.dll", NULL,
         LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll) return 0;
+    t->library = dll;
 #define LOAD(field, type, name) if (!(t->field = (type *)GetProcAddress(dll, name))) return 0
     LOAD(create, WINTUN_CREATE_ADAPTER_FUNC, "WintunCreateAdapter");
     LOAD(close, WINTUN_CLOSE_ADAPTER_FUNC, "WintunCloseAdapter");
@@ -51,4 +55,7 @@ void stop_tunnel(Tunnel *t)
 {
     if (t->session) t->end(t->session);
     if (t->adapter) t->close(t->adapter);
+    if (t->library) FreeLibrary(t->library);
+    if (t->instance) CloseHandle(t->instance);
+    *t = (Tunnel){0};
 }

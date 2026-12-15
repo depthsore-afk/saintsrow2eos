@@ -1,5 +1,23 @@
 #pragma once
 #include <stdint.h>
+#include <wchar.h>
+
+/* Wintun can append a numeric suffix if Windows retained the previous name. */
+static int tunnel_name(const wchar_t *alias)
+{
+    const wchar_t prefix[] = L"SR2 EOS";
+    size_t n = sizeof prefix / sizeof *prefix - 1;
+    if (wcsncmp(alias, prefix, n)) return 0;
+    alias += n;
+    if (!*alias) return 1;
+    if (*alias++ != L' ' || !*alias) return 0;
+    while (*alias) {
+        if (*alias < L'0' || *alias > L'9') return 0;
+        ++alias;
+    }
+    return 1;
+}
+
 /* IPv4 values in host byte order. Ignore point-to-point links and host routes. */
 static int subnet_broadcast(uint32_t destination, uint32_t address, uint32_t mask)
 {

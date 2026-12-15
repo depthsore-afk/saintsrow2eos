@@ -3,11 +3,24 @@ on:
   push:
     paths:
       - 'src/tauri/**'
+      - 'src/*.h'
+      - 'src/*.c'
+      - 'mods/juiced-eos-lan/**'
       - '.github/workflows/tauri-windows.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  network-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test heartbeat, packet forwarding and LAN targeting
+        run: |
+          for test in src/handshake-test.c src/packet-test.c mods/juiced-eos-lan/test.c; do
+            cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all "$test" -o "$RUNNER_TEMP/test"
+            "$RUNNER_TEMP/test"
+          done
   package:
     runs-on: windows-latest
     timeout-minutes: 25
@@ -43,6 +56,15 @@ jobs:
           Copy-Item src/tauri/QUICKSTART_RU.md package
           New-Item -ItemType Directory artifacts | Out-Null
           Compress-Archive -Path package/* -DestinationPath artifacts/SR2-EOS-Companion-Tauri.zip
+      - name: Check packaged bridge and SDK loading without credentials
+        shell: pwsh
+        working-directory: package/runtime
+        run: |
+          $result = & ./sr2-eos.exe --gui id 2>&1
+          if ($LASTEXITCODE -ne 2 -or "$result" -notmatch 'Missing or invalid ProductId') {
+            throw "Bridge failed to load or missed the empty settings check ($LASTEXITCODE)"
+          }
+          exit 0
       - uses: actions/upload-artifact@v6
         with:
           name: SR2-EOS-Companion-Tauri
