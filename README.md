@@ -1,5 +1,11 @@
 # Saints Row 2 EOS LAN Companion • Windows x64 prototype
 
+## Tauri companion for Windows x64
+
+[Companion ZIP](SR2-EOS-Companion-Tauri.zip) · [LAN mod ZIP](SR2-EOS-LAN-Mod.zip) · [Russian setup guide](src/tauri/QUICKSTART_RU.md) · [Multiplayer fixes and tests](MULTIPLAYER-AUDIT.md)
+
+Update both PCs for two-way connection checks. Extract to a new folder and import your working eos.ini. Keep your existing ASI loader and DXVK setup. The older WPF package below is separate.
+
 ## Windows launcher · 0.7.0
 
 Extract the entire ZIP into a private folder and open **SR2-Companion.exe**. The Russian desktop interface uses the Fluent theme in .NET 10 WPF. The Windows x64 runtime ships under `runtime/desktop`. To upgrade alongside a working installation, import your existing eos.ini at first launch. Keep the companion open during play.
