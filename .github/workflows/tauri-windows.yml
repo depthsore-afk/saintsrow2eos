@@ -25,6 +25,8 @@ jobs:
       - name: Build desktop app
         working-directory: src/tauri/src-tauri
         run: |
+          cargo check --release --features custom-protocol
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --release --features custom-protocol
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --release --features custom-protocol
