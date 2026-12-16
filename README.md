@@ -7,14 +7,23 @@
     <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-2366B1?style=flat-square">
     <a href="https://www.rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/Rust-native-34363A?style=flat-square&amp;logo=rust"></a>
     <a href="https://v2.tauri.app/"><img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-v2-116B7B?style=flat-square&amp;logo=tauri&amp;logoColor=white"></a>
-    <a href="https://github.com/depthsore-afk/ultor-relay/releases/latest"><img alt="Release channel" src="https://img.shields.io/badge/Release-Windows-374151?style=flat-square&amp;logo=github"></a>
+    <a href="https://github.com/depthsore-afk/ultor-relay/releases/latest"><img alt="Release channel" src="https://img.shields.io/github/v/release/depthsore-afk/ultor-relay?style=flat-square&amp;color=374151&amp;label=Release&amp;logo=github"></a>
     <a href="#license"><img alt="License unspecified" src="https://img.shields.io/badge/License-unspecified-686D76?style=flat-square"></a>
   </p>
   <a href="https://github.com/depthsore-afk/ultor-relay/releases/latest"><img alt="Download Ultor Relay for Windows" src="https://img.shields.io/badge/Download_for_Windows-202328?style=for-the-badge&amp;logo=github&amp;logoColor=white"></a>
-  <p><a href="https://github.com/depthsore-afk/ultor-relay/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush">Test builds</a> &nbsp;·&nbsp; <a href="docs/TROUBLESHOOTING.md">Help</a> &nbsp;·&nbsp; <a href="docs/BUILDING.md">Build from source</a></p>
+  <p><a href="https://github.com/depthsore-afk/ultor-relay/releases/latest">Latest release</a> &nbsp;·&nbsp; <a href="docs/TROUBLESHOOTING.md">Help</a> &nbsp;·&nbsp; <a href="docs/BUILDING.md">Build from source</a></p>
 </div>
 
-> **Testing before the first release?** Open **Test builds**, select a successful run on main and download **Ultor-Relay** under **Artifacts**. GitHub requires sign-in. The download button will work after the first stable release.
+## Download for Windows x64
+
+Choose one package. Both include the launcher, LAN mod and networking libraries.
+
+| Edition | Best for | Download |
+| --- | --- | --- |
+| **Installer** | First-time setup. Install once and open Ultor Relay from the Start menu. | [Download EXE](https://github.com/depthsore-afk/ultor-relay/releases/latest/download/Ultor-Relay-Setup-x64.exe) |
+| **Portable** | Running without an installation. Extract the entire folder and keep its contents together. | [Download ZIP](https://github.com/depthsore-afk/ultor-relay/releases/latest/download/Ultor-Relay-Portable-x64.zip) |
+
+[Release notes and checksums](https://github.com/depthsore-afk/ultor-relay/releases/latest)
 
 ## Quick start
 
