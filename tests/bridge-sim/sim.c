@@ -1,6 +1,6 @@
 /* Exercise the production callbacks and packet loop with deterministic time and no real network. */
 #define main winmain
-#include "../../src/bridge.c"
+#include "../../native/tunnel/bridge.c"
 #undef main
 static int devices, logins, users, received_ip, sent_ip, pending, ip_return, accepts, closes, callbacks;
 static uint64_t t0;

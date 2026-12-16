@@ -13,10 +13,10 @@ try {
     do {
         $process.Refresh()
         if ($process.HasExited) { throw "Early exit ($($process.ExitCode))" }
-        if ($process.MainWindowTitle -eq 'Компаньон · Настройка') { break }
+        if ($process.MainWindowTitle -eq 'Ultor Relay') { break }
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $deadline)
-    if ($process.MainWindowTitle -ne 'Компаньон · Настройка') { throw 'Setup screen did not signal readiness' }
+    if ($process.MainWindowTitle -ne 'Ultor Relay') { throw 'Setup screen did not signal readiness' }
     $null = $process.Handle
     if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000) -or $process.ExitCode -ne 0) {
         throw 'Tauri did not close cleanly'

@@ -1,0 +1,37 @@
+name: Release Ultor Relay
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+        description: Version tag matching the reviewed main commit
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'depthsore-afk/saintsrow2eos'
+    uses: ./.github/workflows/ci.yml
+    with:
+      publish: true
+    secrets: inherit
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: Ultor-Relay
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+          test -s Ultor-Relay-Setup.exe
+          unzip -t Ultor-Relay-Portable.zip
+          sha256sum Ultor-Relay-* > SHA256SUMS
+          flags=()
+          if [[ "$TAG" == *-beta.* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" Ultor-Relay-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Ultor Relay $TAG" --generate-notes "${flags[@]}"

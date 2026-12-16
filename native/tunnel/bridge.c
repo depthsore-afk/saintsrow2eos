@@ -150,6 +150,10 @@ static int p2p_retryable(EOS_EResult result)
     return 1;
 }
 
+#ifdef _WIN32
+#include "rooms.h"
+#endif
+
 static EOS_EResult transmit(const void *packet, unsigned n, uint8_t channel)
 {
     EOS_P2P_SendPacketOptions options = { .ApiVersion = EOS_P2P_SENDPACKET_API_LATEST,
@@ -381,7 +385,7 @@ static int pair(Tunnel *t, unsigned side)
         if (now >= next_status) {
             printf("%s | LAN packets sent %u, received %u, dropped %u\n",
                 connected ? "Connected" : "Waiting for friend", sent, received, dropped);
-            next_status = now + 10000;
+            next_status = now + 2000;
         }
         /* Tick EOS immediately after enqueueing a LAN burst, before waiting for more input. */
         if (incoming < 128 && sent == sent_before &&
@@ -398,7 +402,8 @@ static int pair(Tunnel *t, unsigned side)
 
 int main(int argc, char **argv)
 {
-    if (argc > 1 && !strcmp(argv[1], "--gui")) {
+    int managed = argc > 1 && !strcmp(argv[1], "--managed");
+    if (managed || (argc > 1 && !strcmp(argv[1], "--gui"))) {
         ui_input = GetStdHandle(STD_INPUT_HANDLE);
         setvbuf(stdout, NULL, _IONBF, 0);
         ++argv;
@@ -408,11 +413,28 @@ int main(int argc, char **argv)
     unsigned side = 0;
     if (argc == 3 && !strcmp(argv[1], "host")) side = 1;
     if (argc == 3 && !strcmp(argv[1], "join")) side = 2;
+    int room = 0;
+#ifdef _WIN32
+    if (managed && argc == 4 && (!strcmp(argv[1], "create") || !strcmp(argv[1], "enter"))) {
+        const char *hex = "0123456789abcdef";
+        if (strlen(argv[2]) != 32 || strspn(argv[2],hex) != 32 ||
+            strlen(argv[3]) != 32 || strspn(argv[3],hex) != 32) return 2;
+        room = 1;
+        side = !strcmp(argv[1], "create") ? 1 : 2;
+        memcpy(socket_id.SocketName, argv[3], 33);
+    }
+#endif
     if (!id_only && !side) { puts("Usage: sr2-eos id | host FRIEND_ID | join FRIEND_ID"); return 2; }
     SetConsoleCtrlHandler(on_break, TRUE);
     const char *keys[] = {"ProductId","SandboxId","DeploymentId","ClientId","ClientSecret"};
-    char values[5][256];
+    char values[5][258];
     for (int i = 0; i < 5; ++i) {
+        if (managed) {
+            if (!fgets(values[i], sizeof values[i], stdin) || !strchr(values[i], '\n')) return 2;
+            values[i][strcspn(values[i], "\r\n")] = 0;
+            if (!*values[i]) return 2;
+            continue;
+        }
         DWORD n = GetPrivateProfileStringA("EOS", keys[i], "", values[i], sizeof values[i], ".\\eos.ini");
         if (!n || n >= sizeof values[i]-1) {
             fprintf(stderr, "Missing or invalid %s in eos.ini in the current folder.\n", keys[i]); return 2;
@@ -445,13 +467,16 @@ int main(int argc, char **argv)
     if (!check("Read player ID", EOS_ProductUserId_ToString(local, id, &size))) goto done;
     printf("Your player ID: %s\n", id);
     if (id_only) { status = 0; goto done; }
-    peer = EOS_ProductUserId_FromString(argv[2]);
-    if (!peer || !EOS_ProductUserId_IsValid(peer) || peer == local) {
+    if (!room) peer = EOS_ProductUserId_FromString(argv[2]);
+    if (!room && (!peer || !EOS_ProductUserId_IsValid(peer) || peer == local)) {
         fputs("Enter your friend's EOS product user ID from their id command.\n", stderr); goto done;
     }
     EOS_Connect_AddNotifyAuthExpirationOptions auth = {EOS_CONNECT_ADDNOTIFYAUTHEXPIRATION_API_LATEST};
     refresh = EOS_Connect_AddNotifyAuthExpiration(connect_api, &auth, NULL, expiring);
     if (!refresh) { fputs("Failed to register for login refresh.\n", stderr); goto done; }
+#ifdef _WIN32
+    if (room && !enter_room(side, argv[2])) goto done;
+#endif
     if (!start_tunnel(&tunnel, side)) {
         DWORD error = GetLastError();
         if (error == ERROR_ALREADY_EXISTS) fputs("Another SR2 bridge is already running.\n", stderr);
@@ -462,6 +487,9 @@ int main(int argc, char **argv)
     status = pair(&tunnel, side) ? 0 : 1;
 done:
     stop_tunnel(&tunnel);
+#ifdef _WIN32
+    if (room) end_room();
+#endif
     if (refresh) EOS_Connect_RemoveNotifyAuthExpiration(connect_api, refresh);
     if (platform) EOS_Platform_Release(platform);
     EOS_Shutdown();

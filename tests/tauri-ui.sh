@@ -3,7 +3,7 @@
 set -eu
 profile=$(mktemp -d)
 port=41332
-python3 -m http.server "$port" --bind 127.0.0.1 --directory src/tauri/dist >"$profile/http.log" 2>&1 &
+python3 -m http.server "$port" --bind 127.0.0.1 --directory apps/launcher/dist >"$profile/http.log" 2>&1 &
 server=$!
 chromium --headless --disable-gpu --remote-debugging-port=0 --user-data-dir="$profile" about:blank >"$profile/chrome.log" 2>&1 &
 browser=$!
