@@ -1,6 +1,6 @@
 # Building Ultor Relay
 
-Use Windows x64, PowerShell 7, Git, Visual Studio 2022 Build Tools (Desktop development with C++, x86 and x64 MSVC, Windows SDK), stable Rust MSVC, Node 24 and WebView2. Run these commands in a normal user terminal from a clean checkout. Stop if any command fails.
+Use Windows x64, PowerShell 7, Git, Visual Studio 2022 Build Tools (Desktop development with C++, x86 and x64 MSVC, C++ redistributable files, Windows SDK), stable Rust MSVC, Node 24 and WebView2. Run these commands in a normal user terminal from a clean checkout. Stop if any command fails.
 
 ```powershell
 $env:ULTOR_PACKAGE = '1'
@@ -19,7 +19,7 @@ Set-Location ..
 npx --no-install tauri bundle --bundles nsis
 ```
 
-The installer is under `apps/launcher/src-tauri/target/release/bundle/nsis`. For a portable build copy `target/release/ultor-relay.exe` and the staged `runtime` directory beside one another. Keep the directory intact. Portable requires an installed WebView2 runtime. Setup bundles the Microsoft bootstrapper and may need internet for WebView2. CI builds both variants from the same executable. Local development without staging can type-check the worker but cannot deploy a hook.
+The installer is under `apps/launcher/src-tauri/target/release/bundle/nsis`. For a portable build copy `target/release/ultor-relay.exe` and the staged `runtime` directory beside one another. Keep the directory intact. The staging script checks Microsoft signatures on the x64 VC++ runtime files required by EOS and the worker. Use a Visual Studio license that permits redistribution. Portable requires an installed WebView2 runtime. Setup bundles the Microsoft bootstrapper and may need internet for WebView2. CI builds both variants from the same executable. Local development without staging can type-check the worker but cannot deploy a hook.
 
 ## Configuration for contributors
 

@@ -33,6 +33,21 @@ Expand-Archive $loader -DestinationPath "$stage/loader" -Force
 Copy-Item "$stage/loader/dinput8.dll" "$runtime/loader.dll" -Force
 Copy-Item "$stage/wintun/bin/amd64/wintun.dll",$dll,"$PSScriptRoot/Wintun-LICENSE.txt","$PSScriptRoot/ASI-Loader-LICENSE.txt","$root/THIRD_PARTY_NOTICES.md" $runtime -Force
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+# Use the x64 redistributable directory from the build toolchain, never System32.
+# A clean installation of Windows may have no global VC++ runtime.
+$vcRuntime = @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')
+$crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory |
+    Where-Object { Test-Path (Join-Path $_.FullName 'vcruntime140_1.dll') } |
+    Sort-Object FullName -Descending | Select-Object -First 1
+if (!$crt) { throw 'Install the MSVC x64 C++ redistributable files with Visual Studio Build Tools' }
+foreach ($name in $vcRuntime) {
+    $source = Join-Path $crt.FullName $name
+    $signature = Get-AuthenticodeSignature -FilePath $source
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*Microsoft Corporation*') {
+        throw "Unexpected redistribution file signature for $name"
+    }
+    Copy-Item -LiteralPath $source -Destination (Join-Path $runtime $name) -Force
+}
 $vc = "$vs\VC\Auxiliary\Build\vcvarsall.bat"
 Push-Location $stage
 try {
@@ -44,7 +59,7 @@ try {
     cmd.exe /d /c $x64
     if ($LASTEXITCODE) { throw 'x64 bridge build failed' }
 } finally { Pop-Location }
-foreach ($name in @('SR2-EOS-LAN.asi','loader.dll','ultor-tunnel.exe','wintun.dll','EOSSDK-Win64-Shipping.dll')) {
+foreach ($name in (@('SR2-EOS-LAN.asi','loader.dll','ultor-tunnel.exe','wintun.dll','EOSSDK-Win64-Shipping.dll') + $vcRuntime)) {
     $bytes = [IO.File]::ReadAllBytes((Join-Path $runtime $name))
     $arch = [BitConverter]::ToUInt16($bytes,[BitConverter]::ToInt32($bytes,60)+4)
     $expected = if ($name -in @('SR2-EOS-LAN.asi','loader.dll')) {332} else {34404}

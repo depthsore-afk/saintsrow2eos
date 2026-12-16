@@ -121,7 +121,7 @@ jobs:
           foreach ($resource in $config.bundle.resources) {
             Copy-Item -LiteralPath "$base/$resource" -Destination "package/$resource"
           }
-          foreach ($file in @('SR2-EOS-LAN.asi','loader.dll','ultor-tunnel.exe','ultor-worker.exe','wintun.dll','EOSSDK-Win64-Shipping.dll','THIRD_PARTY_NOTICES.md','ASI-Loader-LICENSE.txt','Wintun-LICENSE.txt')) {
+          foreach ($file in @('SR2-EOS-LAN.asi','loader.dll','ultor-tunnel.exe','ultor-worker.exe','msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','wintun.dll','EOSSDK-Win64-Shipping.dll','THIRD_PARTY_NOTICES.md','ASI-Loader-LICENSE.txt','Wintun-LICENSE.txt')) {
             if (!(Test-Path "package/runtime/$file" -PathType Leaf)) { throw "Missing resource $file" }
           }
           Copy-Item "$base/target/release/bundle/nsis/*.exe" artifacts/Ultor-Relay-Setup.exe

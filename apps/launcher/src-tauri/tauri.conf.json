@@ -38,7 +38,10 @@
       "runtime/EOSSDK-Win64-Shipping.dll",
       "runtime/ASI-Loader-LICENSE.txt",
       "runtime/Wintun-LICENSE.txt",
-      "runtime/THIRD_PARTY_NOTICES.md"
+      "runtime/THIRD_PARTY_NOTICES.md",
+      "runtime/msvcp140.dll",
+      "runtime/vcruntime140.dll",
+      "runtime/vcruntime140_1.dll"
     ],
     "windows": {
       "webviewInstallMode": {
