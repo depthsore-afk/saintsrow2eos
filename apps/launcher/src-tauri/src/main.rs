@@ -151,7 +151,7 @@ fn launch(status: &mut Status) -> Result<(), String> {
 impl Bridge {
     fn refresh_game(&mut self) {
         let path = PathBuf::from(&self.status.game);
-        self.status.installed = game::installed(&path);
+        self.status.installed = game::removable(&path);
         self.status.binding = game::needs_binding(&path);
         (self.status.running, self.status.loaded) = game::running();
         self.next_scan = Some(Instant::now() + Duration::from_secs(2));
@@ -218,6 +218,7 @@ impl Bridge {
                 }
                 session.identity = Some(code);
             } else if line.starts_with("Peer connected.") {
+                self.status.room.clear();
                 self.status.phase = "connected".into();
                 self.status.detail.clear();
                 if self.autoplay && !self.status.launched {
@@ -237,6 +238,7 @@ impl Bridge {
                 self.status.lan.clear();
                 self.status.detail = "recover".into();
             } else if line.starts_with("SR2 EOS adapter:") {
+                self.status.room.clear();
                 self.status.phase = "waiting".into();
             }
             // Only regular bridge health reports extend the watchdog during gameplay.
@@ -705,8 +707,10 @@ mod tests {
             invite: "ABCDEFGHJKLM".into(),
             ..Bridge::default()
         };
+        send.send((false, "Room ready".into())).unwrap();
+        bridge.update();
+        assert_eq!(bridge.status.room, "ABCDEFGHJKLM");
         for line in [
-            "Room ready",
             "Room waiting",
             "Firewall ok",
             "Route: direct",
@@ -717,7 +721,7 @@ mod tests {
             send.send((false, line.into())).unwrap();
         }
         bridge.update();
-        assert_eq!(bridge.status.room, "ABCDEFGHJKLM");
+        assert!(bridge.status.room.is_empty());
         assert_eq!(bridge.status.packets, [12, 10, 2]);
         assert_eq!(bridge.status.lan, "ok 48");
         assert_eq!(bridge.status.route, "direct");

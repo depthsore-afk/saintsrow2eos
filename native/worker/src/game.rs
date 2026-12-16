@@ -134,6 +134,18 @@ fn equal(file: &Path, bytes: &[u8]) -> bool {
         && fs::metadata(file).is_ok_and(|m| m.len() == bytes.len() as u64)
         && fs::read(file).is_ok_and(|data| data == bytes)
 }
+fn recognized(hook: &Path, receipt: &Path) -> bool {
+    fs::metadata(hook).is_ok_and(|m| m.len() < 1048576)
+        && fs::read(hook).is_ok_and(|v| {
+            let digest = hash(&v);
+            OLD.contains(&digest.as_str()) || equal(receipt, digest.as_bytes())
+        })
+}
+pub fn removable(exe: &Path) -> bool {
+    exe.parent().is_some_and(|p| {
+        installed(exe) || recognized(&p.join(ASI), &p.join(r"scripts\SR2-EOS-LAN.ultor-sha256"))
+    })
+}
 pub fn installed(exe: &Path) -> bool {
     exe.parent().is_some_and(|p| equal(&p.join(ASI), HOOK))
 }
@@ -247,7 +259,7 @@ pub fn deploy(exe: &Path, remove: bool, binding: bool) -> Result<(), String> {
     // Recognize previous builds by their installation receipt, never by filename alone.
     let ours = fs::metadata(&hook).is_ok_and(|m| m.len() < 1048576)
         && fs::read(&hook).is_ok_and(|v| equal(&receipt, hash(&v).as_bytes()));
-    if receipt.exists() && !ours && !equal(&receipt, hash(HOOK).as_bytes()) {
+    if receipt.exists() && !ours && !equal(&hook, HOOK) && !equal(&receipt, hash(HOOK).as_bytes()) {
         return Err("foreign".into());
     }
     if remove {
@@ -371,6 +383,7 @@ mod tests {
         assert!(equal(&ini, original));
         let hook = p.join(ASI);
         fs::write(&hook, b"previous").unwrap();
+        assert!(!removable(&exe));
         assert_eq!(deploy(&exe, false, false).unwrap_err(), "foreign");
         assert_eq!(deploy(&exe, true, false).unwrap_err(), "foreign");
         assert!(equal(&hook, b"previous"));

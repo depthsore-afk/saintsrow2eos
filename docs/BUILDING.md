@@ -1,0 +1,44 @@
+# Building Ultor Relay
+
+Use Windows x64, PowerShell 7, Git, Visual Studio 2022 Build Tools (Desktop development with C++, x86 and x64 MSVC, Windows SDK), stable Rust MSVC, Node 24 and WebView2. Run these commands in a normal user terminal from a clean checkout. Stop if any command fails.
+
+```powershell
+$env:ULTOR_PACKAGE = '1'
+./third_party/stage.ps1
+cargo test --release --locked --manifest-path native/worker/Cargo.toml
+cargo build --release --locked --manifest-path native/worker/Cargo.toml
+Copy-Item native/worker/target/release/ultor-worker.exe apps/launcher/src-tauri/runtime -Force
+Set-Location apps/launcher
+npm ci
+npm run build
+Set-Location src-tauri
+cargo check --release --locked --features custom-protocol
+cargo test --release --locked --features custom-protocol
+cargo build --release --locked --features custom-protocol
+Set-Location ..
+npx --no-install tauri bundle --bundles nsis
+```
+
+The installer is under `apps/launcher/src-tauri/target/release/bundle/nsis`. For a portable build copy `target/release/ultor-relay.exe` and the staged `runtime` directory beside one another. Keep the directory intact. Portable requires an installed WebView2 runtime. Setup bundles the Microsoft bootstrapper and may need internet for WebView2. CI builds both variants from the same executable. Local development without staging can type-check the worker but cannot deploy a hook.
+
+## Configuration for contributors
+
+Pushes and pull requests use no EOS credentials. For a private test, copy `docs/eos.example.ini` outside the repo as `eos.ini` and fill it locally using a **non-trusted client**. Both peers must use the same product, sandbox and deployment. Grant only Connect Device ID, P2P and the Lobby actions needed to create, find, join, leave and destroy a room. No Epic account login or trusted server privileges are required. A deployment without Lobbies can use two-ID mode for compatibility.
+
+Open **Settings → Developer settings → Import eos.ini**. A successful Device ID login saves the override under `%LOCALAPPDATA%\Ultor Relay`. Reset removes it. Without a complete embedded client, developer builds also check `runtime/eos.ini`. Never ship a local INI. Do not paste credentials in issues, logs or chat.
+
+## Releases
+
+1. Review the branch, the pinned SDK revision and hashes in `third_party/stage.ps1`, redistribution rights, and the [two-PC checks](ARCHITECTURE.md). Update package versions together before tagging. Only publish reviewed commits on main.
+2. Set five repository Actions secrets in GitHub settings. Their names are `EOS_PRODUCT_ID`, `EOS_SANDBOX_ID`, `EOS_DEPLOYMENT_ID`, `EOS_CLIENT_ID` and `EOS_CLIENT_SECRET`. Use an untrusted public game client. Any value embedded in a distributed executable is recoverable. Never use server credentials.
+3. Dispatch **Release Ultor Relay** on main with a new matching tag such as `v1.0.0-beta.1`. The trusted Rust build alone receives the five variables. The build script tracks all five for invalidation. No Cargo target cache is shared between PRs and production. A missing value fails the release. The publish job attaches Setup, Portable and SHA256SUMS to GitHub Releases. Beta tags create prereleases. Builds are unsigned unless signing is configured independently.
+
+## Tests
+
+Windows jobs run the Rust suites, compile x86 and x64 binaries, check package contents and open the packaged application through its first frontend status update. The broker test exercises local IPC on elevated CI runners only. Linux jobs compile and run packet, handshake, discovery and simulated bridge and lobby tests. For local simulation supply the pinned SDK include directory.
+
+```sh
+EOS_INCLUDE=/path/to/eos_sdk/include sh tests/bridge-sim/run.sh
+# After npm ci and npm run build under apps/launcher, from the repo root with Chromium and Node 24
+sh tests/tauri-ui.sh
+```

@@ -1,7 +1,7 @@
 name: Ultor Relay Windows
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_call:
     secrets:
@@ -22,6 +22,20 @@ on:
 permissions:
   contents: read
 jobs:
+  interface:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Check both languages and connection controls
+        run: |
+          npm --prefix apps/launcher ci
+          npm --prefix apps/launcher run build
+          CHROMIUM=google-chrome sh tests/tauri-ui.sh
   packets:
     runs-on: ubuntu-latest
     steps:
@@ -102,7 +116,11 @@ jobs:
           $base = 'apps/launcher/src-tauri'
           New-Item -ItemType Directory package,artifacts | Out-Null
           Copy-Item "$base/target/release/ultor-relay.exe" package/Ultor-Relay.exe
-          Copy-Item "$base/runtime" package -Recurse
+          New-Item -ItemType Directory package/runtime | Out-Null
+          $config = Get-Content "$base/tauri.conf.json" -Raw | ConvertFrom-Json
+          foreach ($resource in $config.bundle.resources) {
+            Copy-Item -LiteralPath "$base/$resource" -Destination "package/$resource"
+          }
           foreach ($file in @('SR2-EOS-LAN.asi','loader.dll','ultor-tunnel.exe','ultor-worker.exe','wintun.dll','EOSSDK-Win64-Shipping.dll','THIRD_PARTY_NOTICES.md','ASI-Loader-LICENSE.txt','Wintun-LICENSE.txt')) {
             if (!(Test-Path "package/runtime/$file" -PathType Leaf)) { throw "Missing resource $file" }
           }

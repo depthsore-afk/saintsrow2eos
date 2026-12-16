@@ -26,58 +26,22 @@ async function until(expression) {
 }
 try {
 await call('Page.enable');
-const mock = await call('Page.addScriptToEvaluateOnNewDocument',{source:`
-const status={configured: false, code:'', mode:'', phase:'idle', detail:'', route:''};
-Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async (command,args)=>{
-  if(command==='snapshot') return {...status};
-  if(command==='import_settings') Object.assign(status,{configured:true,code:'1'.repeat(32)});
-  if(command==='start') Object.assign(status,{phase:'waiting',mode:args.role});
-  if(command==='stop') Object.assign(status,{phase:'idle'});
-}}});
-window.mockStatus=status;`});
-await call('Page.navigate',{url:'http://127.0.0.1:' + process.argv[3] + '/'});
-await until('document.querySelector(".content button")?.textContent === "Выбрать файл"');
-assert.equal(await ev('document.querySelector("link[rel=icon]").getAttribute("href")'),'/favicon.png');
-assert.equal(await ev('document.title'),'Компаньон');
-await ev('document.querySelector(".settings-button").click()');
-await until('!!document.getElementById("settings")');
-assert.equal(await ev('getComputedStyle(document.getElementById("settings")).animationName'),'enter');
-await ev('document.querySelector(".settings-button").click(); document.querySelector(".content button").click()');
-await until('document.querySelector("#mine")?.value.length === 32');
-await ev(`const friend=document.querySelector('#friend');
-Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(friend,'2'.repeat(32));
-friend.dispatchEvent(new Event('input',{bubbles:true}));`);
-await until('document.querySelector(".actions button").disabled === false');
-await ev('document.querySelector(".actions button").click()');
-await until('document.querySelector("h1").textContent === "Ожидаем друга"');
-assert.equal(await ev('getComputedStyle(document.querySelector(".signal"),"::after").animationName'),'pulse');
-await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
-assert.equal(await ev('getComputedStyle(document.querySelector(".signal"),"::after").animationName'),'none');
-await ev('Object.assign(window.mockStatus,{phase:"connected",route:"direct"})');
-await until('document.querySelector("h1").textContent === "Связь установлена"');
-await ev('document.querySelector(".content button").click()');
-await until('!!document.querySelector("#friend")');
-for(let i=0;i<20;i++){
-  await ev('document.querySelectorAll(".actions button")['+(i%2)+'].click()');
-  await until('document.querySelector("h1").textContent === "Ожидаем друга"');
-  await ev('Object.assign(window.mockStatus,{phase:"connected",route:"relay"})');
-  await until('document.querySelector("h1").textContent === "Связь установлена"');
-  if(i%2){
-    await ev('Object.assign(window.mockStatus,{phase:"error",detail:"Bridge exited"})');
-    await until('document.querySelector("[role=alert]")?.textContent === "Bridge exited"');
-  } else {
-    await ev('document.querySelector(".content button").click()');
-  }
-  await until('document.querySelector(".actions button")?.disabled === false');
-}
-console.log("20 alternating host/guest UI cycles passed including 10 simulated bridge errors");
-await call('Page.removeScriptToEvaluateOnNewDocument', {identifier:mock.identifier});
 await call('Page.addScriptToEvaluateOnNewDocument',{source:`
-const s={configured:true,code:'',mode:'',phase:'idle',detail:'',route:''};
+localStorage.lang='ru';
+const s={configured:false,code:'',mode:'',phase:'idle',detail:'',route:'',
+game:'',room:'',installed:false,running:false,loaded:false,binding:false,eos:false,
+firewall:'',packets:[0,0,0],lan:'',custom:false,launched:false};
 let initial=true;
-Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async (command,args)=>{
+window.mockStatus=s;
+window.q=sel=>document.querySelector(sel);
+window.setInput=v=>{
+  const field=q('#invite');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,v);
+  field.dispatchEvent(new Event('input',{bubbles:true}));
+};
+window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
   if(command==='snapshot'){
-    if(initial){initial=false;throw Error("temporary");}
+    if(initial){initial=false;throw Error('temporary')}
     if(window.hold){
       window.hold=false;
       const previous={...s};
@@ -85,27 +49,69 @@ Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{invoke:async (command
     }
     return {...s};
   }
-  if(command==='start') Object.assign(s,{phase:args.role==='id'?'login':'waiting',mode:args.role});
-  if(command==='stop') Object.assign(s,{phase:'idle'});
-}}});
-window.mockStatus=s;`});
+  if(command==='locate') s.game='C:/Games/SR2_pc.exe';
+  if(command==='import_settings'){
+    Object.assign(s,{configured:true,code:'1'.repeat(32),custom:true});
+    return true;
+  }
+  if(command==='start') Object.assign(s,{phase:'waiting',detail:'',mode:args.role,eos:true,
+    friend:args.friend,room:args.role==='create'?'ABCDEFGHJKLM':''});
+  if(command==='action'&&args.name==='test')s.lan='ok 45';
+  if(command==='stop')Object.assign(s,{phase:'idle',room:'',eos:false,lan:''});
+}};
+`});
 await call('Page.navigate',{url:'http://127.0.0.1:' + process.argv[3] + '/'});
-await until('document.querySelector(".content button")?.textContent === "Отмена"');
-assert.equal(await ev('document.querySelector("[role=alert]")'),null);
-await ev('document.querySelector(".content button").click()');
-await until('!!document.querySelector("#friend")');
-await ev('window.mockStatus.code = "1".repeat(32)');
-await until('document.querySelector("#mine")?.value.length === 32');
-await ev(`const friend=document.querySelector('#friend');
-Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(friend,'2'.repeat(32));
-friend.dispatchEvent(new Event('input',{bubbles:true}));window.hold=true;`);
+const click=sel=>ev('q('+JSON.stringify(sel)+').click()');
+await until('!!window.q && !!q(".locate")');
+assert.equal(await ev('q(".create").disabled'),true);
+assert.equal(await ev('q("link[rel=icon]").getAttribute("href")'),'/favicon.png');
+await click('.locate');
+await until('!q(".locate")');
+await click('.settings-button');
+await until('q("dialog").open');
+assert.equal(await ev('q("dialog details").open'),false);
+await click('dialog [aria-label="Language"]');
+await until('document.documentElement.lang==="en"');
+await click('dialog [aria-label="Language"]');
+await click('dialog summary');
+await click('dialog details button');
+await until('!q("dialog").open && !q(".create").disabled');
+assert.equal(await ev('document.body.innerText.includes("eos.ini")'),false);
+await ev('setInput("ABCD-0000-JKLM")');
+assert.equal(await ev('q("form button").disabled'),true);
+await ev('setInput("abcd-efgh-jklm");window.hold=true');
 await until('!!window.release');
-await ev('document.querySelector(".actions button").click()');
-await until('document.querySelector("h1").textContent === "Ожидаем друга"');
-await ev("window.release()");
-await delay(60);
-assert.equal(await ev('document.querySelector("h1").textContent'),"Ожидаем друга");
-await ev('Object.assign(window.mockStatus,{phase:"error",detail:"Choose host on one PC and join on the other."})');
-await until('document.querySelector("[role=alert]")?.textContent.includes("одинаковые роли")');
-console.log("Initial polling retry, ID cancellation, stale snapshot and role guidance passed");
-} finally { ws.close(); }
+await click('form button');
+await until('q("h1").textContent==="Ожидаем друга"');
+await ev('window.release()');
+await delay(100);
+assert.equal(await ev('q("h1").textContent'),"Ожидаем друга");
+assert.equal(await ev('mockStatus.friend'),'ABCDEFGHJKLM');
+await click('.session button:last-child');
+await until('!!q(".create")');
+await click('.diagnostics summary');
+for(let i=0;i<20;i++){
+  const host=i%2===0;
+  await click(host?'.create':'form button');
+  await until('!!q(".session")');
+  assert.equal(await ev('mockStatus.mode'),host?'create':'enter');
+  if(host)assert.equal(await ev('q(".code strong").textContent'),'ABCD-EFGH-JKLM');
+  if(i%4<2){
+    await ev('Object.assign(mockStatus,{phase:"error",detail:"missing",room:""})');
+    await until('q(".content [role=alert]")?.textContent.includes("Комната не найдена")');
+  }else{
+    await ev('Object.assign(mockStatus,{phase:"connected",route:"direct",packets:[77,19,1]})');
+    await until('q(".state").textContent==="Напрямую"');
+    assert.equal(await ev('q(".diagnostics p").textContent.includes("77")'),true);
+    await click('.diagnostics button');
+    await until('q(".diagnostics").innerText.includes("45 мс")');
+    await click('.session button:last-child');
+  }
+  await until('!!q(".create") && !q(".create").disabled');
+}
+await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+assert.equal(await ev('getComputedStyle(q(".packet")).animationName'),'none');
+await call('Emulation.setDeviceMetricsOverride',{width:560,height:580,deviceScaleFactor:1,mobile:false});
+assert.equal(await ev('document.documentElement.scrollWidth<=innerWidth'),true);
+console.log("RU/EN settings, stale polling, invite validation, 20 cycles with 10 simulated errors, LAN checks and reduced motion passed");
+} finally {ws.close()}

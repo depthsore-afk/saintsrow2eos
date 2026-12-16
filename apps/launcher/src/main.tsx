@@ -37,6 +37,9 @@ function App(){
   const id=normalize(invite);
   const valid=legacy?/^[0-9A-F]{32}$/.test(id)&&id!==s.code.toUpperCase():/^[A-HJ-NP-Z2-9]{12}$/.test(id);
   const issue:Record<string,string>={
+    closed:t("Соединение закрыто. Создайте новую комнату.","Connection closed. Create a new room."),
+    ipc:t("Нет ответа от сетевого процесса. Перезапустите приложение.","The network worker did not respond. Restart the app."),
+    profile:t("Не удалось открыть папку настроек Windows.","Could not open the Windows settings folder."),
     runtime:t("Не хватает файлов. Распакуйте весь архив заново.","Missing runtime files. Extract the entire archive again."),
     elevation:t("Windows не разрешила запуск сетевого моста. Повторите попытку и подтвердите запрос.","Windows did not start the network worker. Retry and accept the prompt."),
     game:t("Укажите файл SR2_pc.exe в папке игры.","Locate SR2_pc.exe in your game folder."),
@@ -109,7 +112,7 @@ function App(){
     t("Откройте совместную кампанию и выберите игру друга по LAN.","In Co-op Campaign, find your friend's LAN game.")):
     s.phase==="stopping"?t("Освобождаем сетевой адаптер…","Closing the network adapter…"):
     s.phase==="login"?t("Проверяем файлы и подключение…","Checking files and connection…"):
-    s.room?t("Отправьте этот код только другу.","Share this code privately with your friend."):t("Проверяем двустороннюю связь…","Checking the connection both ways…");
+    s.room&&s.detail!=="recover"?t("Отправьте этот код только другу.","Share this code privately with your friend."):t("Проверяем двустороннюю связь…","Checking the connection both ways…");
   const route=s.route==="direct"?t("Напрямую","Direct"):s.route==="relay"?t("Через Epic","Epic relay"):"—";
   const yes=t("Готово","Ready");
   const lan=s.lan.startsWith("ok ")?s.lan.slice(3)+t(" мс"," ms"):s.lan==="failed"?t("Нет ответа","No reply"):s.lan==="testing"?t("Проверка…","Testing…"):"—";
@@ -128,7 +131,7 @@ function App(){
       <p className="intro" aria-live="polite">{intro}</p>
       <section className="content" key={active?"live":"start"}>
       {!s.phase?<LoaderCircle className="spin"/>:active?<div className="session">
-        {s.room&&!connected?<div className="code"><strong>{format(s.room)}</strong>{button(format(s.room))}</div>:
+        {s.room&&s.phase==="waiting"&&s.detail!=="recover"?<div className="code"><strong>{format(s.room)}</strong>{button(format(s.room))}</div>:
           <div className="line">{connected?<Link2/>:<LoaderCircle className="spin"/>}{connected?route:s.phase==="stopping"?t("Закрытие сеанса","Ending session"):s.eos?t("EOS подключён","EOS online"):t("Подождите…","Please wait…")}</div>}
         {connected&&!s.running&&<button className="primary" disabled={pending} onClick={()=>run("action",{name:"play"})}><Play/>{t("Запустить игру","Play")}</button>}
         {connected&&s.running&&!s.loaded&&<p>{t("Мод ещё не загружен. Если список игр пуст, проверьте ASI-загрузчик.","Game hook not detected yet. If the LAN list stays empty, check your ASI loader.")}</p>}
@@ -149,7 +152,7 @@ function App(){
           {legacy&&<button className="primary" type="button" disabled={!s.code||!valid||pending||s.running} onClick={()=>start("host")}>{t("Создать игру по ID","Host by ID")}</button>}
         </form>
       </>}
-      {alert}
+      {!open&&alert}
       </section>
       <details className="diagnostics">
         <summary><Activity/>{t("Диагностика","Diagnostics")}<span className="state"><i className={connected?"ready":""}/>{connected?route:!s.game?t("Игра не найдена","Game missing"):s.running?t("Игра запущена","Game running"):t("Игра найдена","Game found")}</span><ChevronDown className="chevron"/></summary>
@@ -166,13 +169,13 @@ function App(){
       <div className="row"><span>{t("Запускать игру при подключении","Launch game when connected")}</span><input type="checkbox" aria-label="Autoplay" checked={auto} disabled={active} onChange={e=>{autoplay(e.target.checked);localStorage.autoplay=e.target.checked?"yes":"no"}}/></div>
       <div><div className="line"><Gamepad2/> Saints Row 2</div><p className="path">{s.game||issue.game}</p>
         <div className="row"><button disabled={active||pending} onClick={()=>run("locate")}><FolderOpen/>{t("Обзор","Locate")}</button>
-        <button disabled={active||pending||!s.installed} onClick={()=>start("remove")}>{t("Удалить мод","Remove game hook")}</button></div></div>
+        <button disabled={active||pending||!s.installed||s.running} onClick={()=>start("remove")}>{t("Удалить мод","Remove game hook")}</button></div></div>
       <details><summary>{t("Для разработчиков","Developer settings")}<ChevronDown className="chevron"/></summary>
         <p>{t("Только для собственной конфигурации EOS.","Use only for a custom EOS deployment.")}</p>
         <div className="line"><button disabled={active||pending} onClick={()=>run("import_settings")}>{t("Загрузить eos.ini","Import eos.ini")}</button>
           {s.custom&&<button disabled={active||pending} onClick={()=>run("action",{name:"reset"})}>{t("Сбросить","Reset")}</button>}</div>
         <label className="check"><input type="checkbox" disabled={active||pending} checked={legacy} onChange={e=>{classic(e.target.checked);input("")}}/>{t("Подключение по двум ID","Use two player IDs")}</label>
-      </details>{alert}
+      </details>{open&&alert}
     </dialog>
   </main>
 }
