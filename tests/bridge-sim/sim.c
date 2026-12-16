@@ -60,8 +60,24 @@ void EOS_Platform_Tick(EOS_HPlatform h) {
     if (now_ms - t0 >= 80000)
         stopping = 1;
 }
+static unsigned probes;
+static uint8_t pong[5];
+static int have_pong;
+EOS_EResult EOS_P2P_SetRelayControl(EOS_HP2P h, const EOS_P2P_SetRelayControlOptions *o) {
+    assert(o->RelayControl == EOS_RC_AllowRelays);
+    return EOS_Success;
+}
 EOS_EResult EOS_P2P_SendPacket(EOS_HP2P h, const EOS_P2P_SendPacketOptions *o) {
     assert(o->RemoteUserId == them && o->LocalUserId == me && !o->bAllowDelayedDelivery);
+    assert(o->Reliability == EOS_PR_UnreliableUnordered);
+    if (o->Channel == 2) {
+        assert(o->DataLengthBytes == 5);
+        memcpy(pong, o->Data, sizeof pong);
+        assert(!pong[0]);
+        pong[0] = have_pong = 1;
+        ++probes;
+        return EOS_Success;
+    }
     if (expected_size) {
         ++frame_count;
         assert(o->DataLengthBytes <= EOS_P2P_MAX_PACKET_SIZE);
@@ -69,10 +85,10 @@ EOS_EResult EOS_P2P_SendPacket(EOS_HP2P h, const EOS_P2P_SendPacketOptions *o) {
             assert(o->Channel == 0 && o->Reliability == EOS_PR_UnreliableUnordered);
             assert(o->DataLengthBytes == expected_size && !memcmp(o->Data, large, expected_size));
         } else {
-            assert(o->Channel == 1 && o->Reliability == EOS_PR_ReliableOrdered);
+            assert(o->Channel == 1);
             size_t n = assemble(&assembled, o->Data, o->DataLengthBytes, now_ms);
             if (frame_count == 1)
-                assert(n == 0 && assembled.pending);
+                assert(n == 0 && !assembled.bytes);
             else
                 assert(n == expected_size && !memcmp(assembled.bytes, large, n));
         }
@@ -96,6 +112,14 @@ EOS_EResult EOS_P2P_ReceivePacket(EOS_HP2P h, const EOS_P2P_ReceivePacketOptions
                                   uint32_t *len) {
     *sender = them;
     *sid = socket_id;
+    if (have_pong) {
+        have_pong = 0;
+        *chan = 2;
+        *len = sizeof pong;
+        now_ms += 37;
+        memcpy(buf, pong, sizeof pong);
+        return EOS_Success;
+    }
     *chan = 0;
     if (pending) {
         pending = 0;
@@ -177,7 +201,21 @@ int main(void) {
                 .release = release_packet,
                 .allocate = allocate_packet,
                 .send = send_packet};
+    Latency sample = {.sent=100,.next=2100,.serial=7,.pending=1};
+    uint8_t echo[5] = {1,6};
+    latency_message(&sample,echo,5,129);
+    assert(sample.pending);
+    memcpy(echo+1,&sample.serial,4);
+    latency_message(&sample,echo,4,130);
+    assert(sample.pending);
+    latency_message(&sample,echo,5,2100);
+    assert(sample.pending);
+    sample.next=2200;
+    latency_message(&sample,echo,5,137);
+    assert(!sample.pending);
+    assert(configure_relay());
     assert(pair(&t, 1));
+    assert(probes >= 2);
     assert(sent_ip == 2 && received_ip == 2 && up_count == 2 && down_count == 2 && closes == 2 &&
            callbacks == 0 && accepts >= 3);
     stopping = 0;

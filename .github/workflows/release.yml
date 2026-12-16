@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && github.repository == 'depthsore-afk/saintsrow2eos'
+    if: github.ref == 'refs/heads/main' && github.repository == 'depthsore-afk/ultor-relay'
     uses: ./.github/workflows/ci.yml
     with:
       publish: true

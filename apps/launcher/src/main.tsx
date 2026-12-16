@@ -5,11 +5,11 @@ import {Activity, ArrowRight, Check, ChevronDown, Copy, FolderOpen, Gamepad2, La
 import "./style.css";
 
 type Status = {
-  phase:string; mode:string; code:string; detail:string; route:string; room:string; game:string;
+  phase:string; mode:string; code:string; detail:string; route:string; rtt:number|null; room:string; game:string;
   configured:boolean; installed:boolean; running:boolean; loaded:boolean; binding:boolean;
   eos:boolean; firewall:string; packets:number[]; lan:string; custom:boolean; launched:boolean
 };
-const initial:Status={phase:"",mode:"",code:"",detail:"",route:"",room:"",game:"",configured:false,installed:false,
+const initial:Status={phase:"",mode:"",code:"",detail:"",route:"",rtt:null,room:"",game:"",configured:false,installed:false,
   running:false,loaded:false,binding:false,eos:false,firewall:"",packets:[0,0,0],lan:"",custom:false,launched:false};
 const format=(text:string)=>text.match(/.{1,4}/g)?.join("-")??"";
 const normalize=(text:string)=>text.toUpperCase().replace(/[ -]/g,"");
@@ -43,7 +43,7 @@ function App(){
     runtime:t("Не хватает файлов. Распакуйте весь архив заново.","Missing runtime files. Extract the entire archive again."),
     elevation:t("Windows не разрешила запуск сетевого моста. Повторите попытку и подтвердите запрос.","Windows did not start the network worker. Retry and accept the prompt."),
     game:t("Укажите файл SR2_pc.exe в папке игры.","Locate SR2_pc.exe in your game folder."),
-    config:t("В этой сборке нет рабочей конфигурации. Откройте параметры разработчика.","No working configuration in this build. Open developer settings."),
+    config:t("Эта сборка не настроена для сетевой игры.","This build is not configured for online play."),
     install:t("Закройте игру и проверьте доступ к её папке.","Close the game and check folder permissions."),
     running:t("Закройте игру перед подключением. Запустим её после установки связи.","Close the game before connecting. Launch it once the connection is ready."),
     foreign:t("В папке scripts другая версия мода. Сохраните её отдельно перед обновлением.","Unknown hook in scripts. Back it up outside the game before updating."),
@@ -113,14 +113,15 @@ function App(){
     s.phase==="stopping"?t("Освобождаем сетевой адаптер…","Closing the network adapter…"):
     s.phase==="login"?t("Проверяем файлы и подключение…","Checking files and connection…"):
     s.room&&s.detail!=="recover"?t("Отправьте этот код только другу.","Share this code privately with your friend."):t("Проверяем двустороннюю связь…","Checking the connection both ways…");
-  const route=s.route==="direct"?t("Напрямую","Direct"):s.route==="relay"?t("Через Epic","Epic relay"):"—";
+  const route=s.route==="direct"?t("Напрямую (P2P)","Direct P2P"):s.route==="relay"?t("Через Epic","Relayed"):"—";
   const yes=t("Готово","Ready");
   const lan=s.lan.startsWith("ok ")?s.lan.slice(3)+t(" мс"," ms"):s.lan==="failed"?t("Нет ответа","No reply"):s.lan==="testing"?t("Проверка…","Testing…"):"—";
+  const rtt=connected && s.rtt!=null ? s.rtt+t(" мс"," ms") : "—";
   const diagnostics=[
     [t("Игра","Game"),s.game?t("Найдена","Found"):"—"],
     [t("Мод LAN","Game hook"),s.loaded?t("Загружен","Loaded"):s.installed?t("Установлен","Installed"):t("При подключении","On connect")],
     [t("Брандмауэр","Firewall"),s.firewall==="ok"?yes:s.firewall?t("Проверьте","Check"):"—"],
-    ["EOS",s.eos?yes:"—"],[t("Связь","Peer"),connected?route:"—"],["LAN",lan]
+    ["EOS",s.eos?yes:"—"],[t("Маршрут","Route"),connected?route:"—"],[t("Пинг (RTT)","Ping (RTT)"),rtt]
   ];
   return <main>
     <header><div className="brand"><img width="32" height="32" src="/favicon.png" alt=""/>Ultor Relay</div>
@@ -159,7 +160,7 @@ function App(){
         <div className="details">
           <dl>{diagnostics.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
           <p>{t("Пакеты","Packets")} ↑ {s.packets[0]} &nbsp; ↓ {s.packets[1]} &nbsp; · &nbsp; {t("Отброшено","Dropped")} {s.packets[2]}</p>
-          <button disabled={!connected||pending||s.lan==="testing"} onClick={()=>run("action",{name:"test"})}>{t("Проверить LAN","Test LAN broadcast")}</button>
+          <div className="line"><button disabled={!connected||pending||s.lan==="testing"} onClick={()=>run("action",{name:"test"})}>{t("Проверить LAN","Test LAN broadcast")}</button><output aria-live="polite">{lan}</output></div>
         </div>
       </details>
     </article>

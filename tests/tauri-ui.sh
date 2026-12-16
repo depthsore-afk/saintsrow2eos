@@ -10,7 +10,8 @@ browser=$!
 cleanup() {
     kill "$server" "$browser" 2>/dev/null || true
     wait "$server" "$browser" 2>/dev/null || true
-    rm -rf "$profile"
+    # Chromium helpers can finish flushing the temporary profile after browser exit.
+    rm -rf "$profile" 2>/dev/null || { sleep 1; rm -rf "$profile"; }
 }
 trap cleanup EXIT
 for i in $(seq 1 350); do

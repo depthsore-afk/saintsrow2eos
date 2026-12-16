@@ -23,9 +23,9 @@ The installer is under `apps/launcher/src-tauri/target/release/bundle/nsis`. For
 
 ## Configuration for contributors
 
-Pushes and pull requests use no EOS credentials. For a private test, copy `docs/eos.example.ini` outside the repo as `eos.ini` and fill it locally using a **non-trusted client**. Both peers must use the same product, sandbox and deployment. Grant only Connect Device ID, P2P and the Lobby actions needed to create, find, join, leave and destroy a room. No Epic account login or trusted server privileges are required. A deployment without Lobbies can use two-ID mode for compatibility.
+Pull requests and forks build without embedded credentials. Pushes to [the upstream main branch](https://github.com/depthsore-afk/ultor-relay/actions/workflows/ci.yml) and manual releases on that branch receive the five client settings only during the trusted Rust build. A push creates a test artifact without publishing a tag or release. For a private test, copy `docs/eos.example.ini` outside the repo as `eos.ini` and fill it locally using a **non-trusted client**. Both peers must use the same product, sandbox and deployment. Grant only Connect Device ID, P2P and the Lobby actions needed to create, find, join, leave and destroy a room. No Epic account login or trusted server privileges are required. A deployment without Lobbies can use two-ID mode for compatibility.
 
-Open **Settings → Developer settings → Import eos.ini**. A successful Device ID login saves the override under `%LOCALAPPDATA%\Ultor Relay`. Reset removes it. Without a complete embedded client, developer builds also check `runtime/eos.ini`. Never ship a local INI. Do not paste credentials in issues, logs or chat.
+Open **Settings → Developer settings → Import eos.ini**. A successful Device ID login saves the override under `%LOCALAPPDATA%\Ultor Relay\developer`. Reset removes it. Preview settings in the parent directory are ignored so that existing testers start with the bundled client. Without a complete embedded client, developer builds also check `runtime/eos.ini`. Never ship a local INI. Do not paste credentials in issues, logs or chat.
 
 ## Releases
 
@@ -34,6 +34,8 @@ Open **Settings → Developer settings → Import eos.ini**. A successful Device
 3. Dispatch **Release Ultor Relay** on main with a new matching tag such as `v1.0.0-beta.1`. The trusted Rust build alone receives the five variables. The build script tracks all five for invalidation. No Cargo target cache is shared between PRs and production. A missing value fails the release. The publish job attaches Setup, Portable and SHA256SUMS to GitHub Releases. Beta tags create prereleases. Builds are unsigned unless signing is configured independently.
 
 ## Tests
+
+Trusted builds run the packaged launcher with `--verify-eos` on a fresh Windows runner. This performs a live Connect Device ID login, which may register a new test user. It returns an exit code without logging the player ID or credentials. Check the job result before testing a downloaded artifact. Failure blocks publication. Verify lobby permissions and live co-op on two PCs separately.
 
 Windows jobs run the Rust suites, compile x86 and x64 binaries, check package contents and open the packaged application through its first frontend status update. The broker test exercises local IPC on elevated CI runners only. Linux jobs compile and run packet, handshake, discovery and simulated bridge and lobby tests. For local simulation supply the pinned SDK include directory.
 

@@ -106,11 +106,15 @@ for(let i=0;i<20;i++){
     await ev('Object.assign(mockStatus,{phase:"error",detail:"missing",room:""})');
     await until('q(".content [role=alert]")?.textContent.includes("Комната не найдена")');
   }else{
-    await ev('Object.assign(mockStatus,{phase:"connected",route:"direct",packets:[77,19,1]})');
-    await until('q(".state").textContent==="Напрямую"');
+    await ev('Object.assign(mockStatus,{phase:"connected",route:"direct",rtt:37,packets:[77,19,1]})');
+    await until('q(".state").textContent==="Напрямую (P2P)"');
     assert.equal(await ev('q(".diagnostics p").textContent.includes("77")'),true);
+    assert.equal(await ev('q(".diagnostics dl").innerText.includes("37 мс")'),true);
     await click('.diagnostics button');
     await until('q(".diagnostics").innerText.includes("45 мс")');
+    await ev('Object.assign(mockStatus,{route:"relay",rtt:null})');
+    await until('q(".state").textContent==="Через Epic"');
+    assert.equal(await ev('q(".diagnostics dl").innerText.includes("37 мс")'),false);
     await click('.session button:last-child');
   }
   await until('!!q(".create") && !q(".create").disabled');

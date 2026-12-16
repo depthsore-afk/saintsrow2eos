@@ -61,6 +61,7 @@ jobs:
     timeout-minutes: 35
     env:
       ULTOR_PACKAGE: 1
+      WITH_EOS: ${{ github.repository == 'depthsore-afk/ultor-relay' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -91,11 +92,11 @@ jobs:
           cargo test --locked --release --features custom-protocol
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Contributor build
-        if: ${{ !inputs.publish }}
+        if: env.WITH_EOS != 'true'
         working-directory: apps/launcher/src-tauri
         run: cargo build --locked --release --features custom-protocol
-      - name: Trusted release build
-        if: ${{ inputs.publish && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'depthsore-afk/saintsrow2eos' }}
+      - name: Compile trusted launcher with all five EOS settings
+        if: env.WITH_EOS == 'true'
         working-directory: apps/launcher/src-tauri
         env:
           EOS_PRODUCT_ID: ${{ secrets.EOS_PRODUCT_ID }}
@@ -112,6 +113,7 @@ jobs:
         working-directory: apps/launcher
         run: npx --no-install tauri bundle --bundles nsis
       - name: Verify and stage packages
+        id: packages
         run: |
           $base = 'apps/launcher/src-tauri'
           New-Item -ItemType Directory package,artifacts | Out-Null
@@ -133,7 +135,19 @@ jobs:
           if ($LASTEXITCODE -ne 2 -or "$msg" -notmatch 'Missing or invalid') { throw 'Bridge smoke test failed' }
           Pop-Location
           exit 0
+      - name: Verify packaged Device ID login without local settings
+        if: env.WITH_EOS == 'true'
+        timeout-minutes: 3
+        run: |
+          $check = Start-Process -FilePath (Resolve-Path ./package/Ultor-Relay.exe) -ArgumentList '--verify-eos' -PassThru -Wait
+          switch ($check.ExitCode) {
+            0 { Write-Host 'Device ID sign-in succeeded using the embedded EOS client.' }
+            2 { throw 'Embedded client missing or overridden' }
+            3 { throw 'Packaged tunnel could not start' }
+            default { throw 'EOS Connect sign-in failed. Check deployment, client policy and service availability.' }
+          }
       - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         with:
           name: Ultor-Relay
           path: artifacts/*

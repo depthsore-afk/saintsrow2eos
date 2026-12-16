@@ -18,33 +18,48 @@ static int bridge_packet(const uint8_t *p, size_t n, unsigned source, unsigned t
         || !memcmp(p + 16, "\xff\xff\xff\xff", 4);
 }
 
-/* Channel 1 carries two reliable, ordered pieces of one large IP packet. */
+/* Channel 1 retains the original two-part wire format. Unordered delivery
+ * requires independent, bounded slots so a lost piece cannot stall the next IP. */
 #define FRAGMENT_DATA 1100
 #define FRAGMENT_HEADER 5
+#define FRAGMENT_SLOTS 32
+#define FRAGMENT_TTL 1000
 typedef struct {
     uint8_t bytes[BRIDGE_MTU];
     uint32_t sequence;
-    int pending;
     uint64_t started;
+    size_t tail;
+    unsigned mask;
+} FragmentSlot;
+
+typedef struct {
+    FragmentSlot slots[FRAGMENT_SLOTS];
+    const uint8_t *bytes;
 } Assembly;
 
 static size_t assemble(Assembly *a, const uint8_t *frame, size_t size, uint64_t now)
 {
-    int pending = a->pending;
-    a->pending = 0; /* Ordered stream: any intervening frame invalidates the first piece. */
-    if (size <= FRAGMENT_HEADER) return 0;
+    a->bytes = NULL;
+    if (size <= FRAGMENT_HEADER || frame[0] > 1) return 0;
+    size_t n = size - FRAGMENT_HEADER;
+    if (frame[0] ? n > BRIDGE_MTU-FRAGMENT_DATA : n != FRAGMENT_DATA) return 0;
     uint32_t sequence;
     memcpy(&sequence, frame+1, sizeof sequence);
-    size_t n=size-FRAGMENT_HEADER;
-    if (frame[0]==0 && n==FRAGMENT_DATA) {
-        memcpy(a->bytes, frame+FRAGMENT_HEADER, n);
-        a->sequence=sequence;
-        a->pending=1;
-        a->started=now;
-    } else if (frame[0]==1 && pending && now - a->started <= 5000 &&
-               sequence==a->sequence && n<=BRIDGE_MTU-FRAGMENT_DATA) {
-        memcpy(a->bytes+FRAGMENT_DATA, frame+FRAGMENT_HEADER, n);
-        return FRAGMENT_DATA+n;
+    FragmentSlot *slot = &a->slots[sequence % FRAGMENT_SLOTS];
+    if (!slot->mask || now - slot->started > FRAGMENT_TTL || slot->sequence != sequence) {
+        /* Ignore older collisions while a newer sequence is still live. */
+        if (slot->mask && now - slot->started <= FRAGMENT_TTL &&
+            sequence - slot->sequence >= UINT32_C(0x80000000)) return 0;
+        slot->started = now;
+        slot->sequence = sequence;
+        slot->mask = 0;
     }
-    return 0;
+    unsigned bit = 1u << frame[0];
+    if (slot->mask & bit) return 0;
+    memcpy(slot->bytes + frame[0]*FRAGMENT_DATA, frame+FRAGMENT_HEADER, n);
+    if (frame[0]) slot->tail = n;
+    slot->mask |= bit;
+    if (slot->mask != 3) return 0;
+    a->bytes = slot->bytes;
+    return FRAGMENT_DATA + slot->tail;
 }

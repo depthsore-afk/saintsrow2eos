@@ -22,6 +22,7 @@ struct Status {
     mode: String,
     detail: String,
     route: String,
+    rtt: Option<u32>,
     room: String,
     game: String,
     installed: bool,
@@ -109,8 +110,14 @@ const EMBEDDED: [Option<&str>; 5] = [
     option_env!("EOS_CLIENT_SECRET"),
 ];
 
+fn overrides() -> Result<PathBuf, String> {
+    let path = data_dir()?.join("developer");
+    fs::create_dir_all(&path).map_err(|_| "profile")?;
+    Ok(path)
+}
+
 fn credentials(import: Option<&str>) -> Result<Vec<String>, String> {
-    let custom = data_dir()?.join("eos.ini");
+    let custom = data_dir()?.join("developer").join("eos.ini");
     if import.is_none()
         && !custom.is_file()
         && EMBEDDED.iter().all(|v| v.is_some_and(|s| !s.is_empty()))
@@ -165,6 +172,7 @@ impl Bridge {
                 .get_or_insert_with(|| Instant::now() + Duration::from_secs(3));
             self.status.phase = "stopping".into();
             self.status.route.clear();
+            self.status.rtt = None;
             self.status.detail.clear();
         }
     }
@@ -228,13 +236,21 @@ impl Bridge {
                     }
                 }
             } else if let Some(route @ ("direct" | "relay")) = line.strip_prefix("Route: ") {
+                if self.status.route != route {
+                    self.status.rtt = None;
+                }
                 self.status.route = route.into();
+            } else if let Some(value) = line.strip_prefix("RTT ") {
+                if self.status.phase == "connected" {
+                    self.status.rtt = value.parse::<u32>().ok().filter(|v| *v < 2000);
+                }
             } else if line.starts_with("Lost peer")
                 || line.starts_with("EOS peer closed")
                 || line.starts_with("Refreshing peer")
             {
                 self.status.phase = "waiting".into();
                 self.status.route.clear();
+                self.status.rtt = None;
                 self.status.lan.clear();
                 self.status.detail = "recover".into();
             } else if line.starts_with("SR2 EOS adapter:") {
@@ -286,6 +302,7 @@ impl Bridge {
         };
         let session = self.session.take().unwrap();
         self.status.route.clear();
+        self.status.rtt = None;
         self.status.detail.clear();
         self.status.firewall.clear();
         self.status.room.clear();
@@ -335,7 +352,7 @@ impl Bridge {
             credentials(import.as_deref())?
         };
         let pending = if let Some(data) = import {
-            Some(stage_settings(&data_dir()?, &data)?)
+            Some(stage_settings(&overrides()?, &data)?)
         } else {
             None
         };
@@ -411,6 +428,7 @@ impl Bridge {
         self.status.mode = role.into();
         self.status.detail.clear();
         self.status.route.clear();
+        self.status.rtt = None;
         let mut session = Session::new(child, lines);
         session.importing = importing;
         session.pending = pending;
@@ -429,7 +447,7 @@ fn snapshot(state: AppState<'_>) -> Result<Status, String> {
     if bridge.next_scan.is_none_or(|t| t <= Instant::now()) {
         bridge.refresh_game();
     }
-    bridge.status.custom = data_dir()?.join("eos.ini").is_file();
+    bridge.status.custom = data_dir()?.join("developer").join("eos.ini").is_file();
     bridge.status.configured = credentials(None).is_ok();
     Ok(bridge.status.clone())
 }
@@ -467,7 +485,7 @@ fn action(name: String, state: AppState<'_>) -> Result<(), String> {
         }
         "play" if bridge.status.phase == "connected" => launch(&mut bridge.status)?,
         "reset" if bridge.session.is_none() => {
-            let f = data_dir()?.join("eos.ini");
+            let f = overrides()?.join("eos.ini");
             if f.exists() {
                 fs::remove_file(f).map_err(|_| "profile")?
             }
@@ -613,7 +631,38 @@ fn screen_ready(window: tauri::Window) -> Result<(), String> {
     window.set_title("Ultor Relay").map_err(|_| "window".into())
 }
 
+// Exercise the exact packaged login path on a fresh CI runner. No UI, UAC,
+// game, traffic forwarding or secret-bearing output is needed for this check.
+fn verify_embedded_login() -> i32 {
+    let Ok(values) = credentials(None) else {
+        return 2;
+    };
+    if !values.iter().map(|s| Some(s.as_str())).eq(EMBEDDED)
+        || overrides().map_or(true, |dir| dir.join("eos.ini").exists())
+    {
+        return 2;
+    }
+    let mut bridge = Bridge::default();
+    if bridge.start("id", "", None, false, false).is_err() {
+        return 3;
+    }
+    while bridge.session.is_some() {
+        thread::sleep(Duration::from_millis(40));
+        bridge.update();
+    }
+    if bridge.status.phase == "idle" && player_code(&bridge.status.code) {
+        0
+    } else {
+        4
+    }
+}
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--verify-eos")
+    {
+        std::process::exit(verify_embedded_login());
+    }
     let mut bridge = Bridge::default();
     let saved = data_dir()
         .ok()
@@ -717,6 +766,7 @@ mod tests {
             "Peer connected.",
             "Connected | LAN packets sent 12, received 10, dropped 2",
             "LAN ok 48",
+            "RTT 34",
         ] {
             send.send((false, line.into())).unwrap();
         }
@@ -725,6 +775,22 @@ mod tests {
         assert_eq!(bridge.status.packets, [12, 10, 2]);
         assert_eq!(bridge.status.lan, "ok 48");
         assert_eq!(bridge.status.route, "direct");
+        assert_eq!(bridge.status.rtt, Some(34));
+        send.send((false, "Route: relay".into())).unwrap();
+        bridge.update();
+        assert_eq!(bridge.status.route, "relay");
+        assert_eq!(bridge.status.rtt, None);
+        for (msg, rtt) in [
+            ("RTT 99", Some(99)),
+            ("RTT unknown", None),
+            ("RTT 52", Some(52)),
+            ("Lost peer heartbeat.", None),
+            ("RTT 11", None),
+        ] {
+            send.send((false, msg.into())).unwrap();
+            bridge.update();
+            assert_eq!(bridge.status.rtt, rtt);
+        }
         bridge.session.as_mut().unwrap().child.wait().unwrap();
     }
 

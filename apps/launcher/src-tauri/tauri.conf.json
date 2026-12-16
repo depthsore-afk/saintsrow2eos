@@ -9,7 +9,7 @@
   "app": {
     "windows": [
       {
-        "title": "Ultor Relay · Loading",
+        "title": "Ultor Relay \u00b7 Loading",
         "width": 900,
         "height": 740,
         "minWidth": 560,
@@ -56,6 +56,8 @@
         ],
         "displayLanguageSelector": true
       }
-    }
+    },
+    "homepage": "https://github.com/depthsore-afk/ultor-relay",
+    "shortDescription": "Play Saints Row 2 co-op over a private two-player network."
   }
 }

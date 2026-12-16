@@ -11,6 +11,7 @@ EOS_P2P_AcceptConnection
 EOS_P2P_CloseConnection
 EOS_P2P_ReceivePacket
 EOS_P2P_SendPacket
+EOS_P2P_SetRelayControl
 EOS_Platform_Create
 EOS_Platform_GetConnectInterface
 EOS_Platform_GetP2PInterface

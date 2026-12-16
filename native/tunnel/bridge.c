@@ -154,11 +154,19 @@ static int p2p_retryable(EOS_EResult result)
 #include "rooms.h"
 #endif
 
+static int configure_relay(void)
+{
+    EOS_P2P_SetRelayControlOptions options = {
+        .ApiVersion = EOS_P2P_SETRELAYCONTROL_API_LATEST, .RelayControl = EOS_RC_AllowRelays
+    };
+    return check("Configure relay policy", EOS_P2P_SetRelayControl(p2p, &options));
+}
+
 static EOS_EResult transmit(const void *packet, unsigned n, uint8_t channel)
 {
     EOS_P2P_SendPacketOptions options = { .ApiVersion = EOS_P2P_SENDPACKET_API_LATEST,
         .LocalUserId = local, .RemoteUserId = peer, .SocketId = &socket_id,
-        .DataLengthBytes = n, .Data = packet, .Channel = channel, .Reliability = channel ? EOS_PR_ReliableOrdered : EOS_PR_UnreliableUnordered,
+        .DataLengthBytes = n, .Data = packet, .Channel = channel, .Reliability = EOS_PR_UnreliableUnordered,
         .bAllowDelayedDelivery = EOS_FALSE };
     return EOS_P2P_SendPacket(p2p, &options);
 }
@@ -177,6 +185,50 @@ static EOS_EResult send_ip(const uint8_t *packet, unsigned n, uint32_t sequence)
         if (r!=EOS_Success) return r;
     }
     return EOS_Success;
+}
+
+/* Channel 2 is independent of the heartbeat. An immediate echo avoids
+ * measuring the peer's heartbeat interval. Never trust a remote timestamp. */
+typedef struct {
+    ULONGLONG sent, next, reply_after;
+    uint32_t serial;
+    int pending;
+} Latency;
+static ULONGLONG latency_clock(void)
+{
+#ifdef _WIN32
+    LARGE_INTEGER ticks, frequency;
+    if (QueryPerformanceFrequency(&frequency) && QueryPerformanceCounter(&ticks)) {
+        return (ULONGLONG)(ticks.QuadPart / frequency.QuadPart) * 1000 +
+            (ULONGLONG)(ticks.QuadPart % frequency.QuadPart) * 1000 / frequency.QuadPart;
+    }
+#endif
+    return GetTickCount64();
+}
+static void probe_latency(Latency *p, ULONGLONG now)
+{
+    if (now < p->next) return;
+    if (p->pending) puts("RTT unknown");
+    uint8_t message[5] = {0};
+    ++p->serial;
+    memcpy(message+1, &p->serial, sizeof p->serial);
+    p->sent = now;
+    p->next = now + 2000;
+    p->pending = transmit(message, sizeof message, 2) == EOS_Success;
+    if (!p->pending) puts("RTT unknown");
+}
+static void latency_message(Latency *p, uint8_t *data, uint32_t size, ULONGLONG now)
+{
+    if (size != 5) return;
+    if (!data[0] && now >= p->reply_after) {
+        p->reply_after = now + 250;
+        data[0] = 1;
+        transmit(data, size, 2);
+    } else if (data[0] == 1 && p->pending && now < p->next &&
+               !memcmp(data+1, &p->serial, sizeof p->serial)) {
+        p->pending = 0;
+        printf("RTT %u\n", (unsigned)(now - p->sent));
+    }
 }
 
 static ULONGLONG accept_at;
@@ -261,6 +313,7 @@ static int pair(Tunnel *t, unsigned side)
     int connected = 0;
     int fine_timer = 0;
     Assembly assembly = {0};
+    Latency latency = {.serial = handshake.serial};
     HANDLE readable=t->read_event(t->session);
     if (!readable || readable == INVALID_HANDLE_VALUE) {
         fputs("Adapter wait event unavailable.\n", stderr);
@@ -281,7 +334,8 @@ static int pair(Tunnel *t, unsigned side)
             bind_at = next_hello = now;
             unlisten(&ids);
             retry_at = now + 45000;
-            assembly.pending = 0;
+            memset(&assembly, 0, sizeof assembly);
+            latency.next = latency.pending = 0;
         }
 #ifdef _WIN32
         if (departed(now, connected)) {
@@ -291,7 +345,10 @@ static int pair(Tunnel *t, unsigned side)
         }
 #endif
         if (!ids.request) {
-            if (now < bind_at) { Sleep(10); continue; }
+            if (now < bind_at) {
+                if (WaitForSingleObject(readable, 10) == WAIT_FAILED) failed = 1;
+                continue;
+            }
             if (!listen_for_peer(&ids)) {
                 if (++listener_failures >= 5) {
                     fputs("EOS listener unavailable\n", stderr);
@@ -313,7 +370,11 @@ static int pair(Tunnel *t, unsigned side)
             if (r == EOS_NotFound || p2p_retryable(r)) break;
             if (!check("Receive packet", r)) break;
             ++incoming;
-            if (sender != peer || channel > 1 || strcmp(socket_out.SocketName, socket_id.SocketName)) continue;
+            if (sender != peer || channel > 2 || strcmp(socket_out.SocketName, socket_id.SocketName)) continue;
+            if (channel == 2) {
+                if (connected) latency_message(&latency, packet, length, latency_clock());
+                continue;
+            }
             const uint8_t *ip=packet;
             if (channel==1) {
                 if (!connected) continue;
@@ -364,6 +425,7 @@ static int pair(Tunnel *t, unsigned side)
             bind_at = next_hello = now + 500;
             retry_at = now + 45000;
         }
+        if (connected) probe_latency(&latency, latency_clock());
         if (now >= next_hello) {
             unsigned size = make_hello(&handshake, side, hello);
             EOS_EResult r = transmit(hello, size, 0);
@@ -395,7 +457,7 @@ static int pair(Tunnel *t, unsigned side)
             next_status = now + 2000;
         }
         /* Tick EOS immediately after enqueueing a LAN burst, before waiting for more input. */
-        if (incoming < 128 && sent == sent_before &&
+        if (!incoming && sent == sent_before &&
             WaitForSingleObject(readable, connected ? 1 : 10) == WAIT_FAILED) {
             fprintf(stderr, "Adapter wait failed: %lu\n", GetLastError());
             failed = 1;
@@ -464,6 +526,7 @@ int main(int argc, char **argv)
         fputs("EOS interface unavailable. Check the SDK and deployment.\n", stderr);
         goto done;
     }
+    if (!id_only && !configure_relay()) goto done;
     need_device = 1;
     login_deadline = GetTickCount64() + 90000;
     create_device();
