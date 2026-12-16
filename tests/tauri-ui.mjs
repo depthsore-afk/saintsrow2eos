@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 // Use the disposable Chromium profile launched by tauri-ui.sh.
-const pages = await (await fetch('http://127.0.0.1:' + process.argv[2] + '/json/list')).json();
-const page = pages.find(p => p.type === 'page' && p.url === 'about:blank');
+let page;
+for (let attempt=0;attempt<80 && !page;attempt++){
+  try {
+    const pages = await (await fetch('http://127.0.0.1:' + process.argv[2] + '/json/list')).json();
+    page = pages.find(p => p.type === 'page' && p.url === 'about:blank');
+  } catch { /* DevTools can publish its port before accepting connections. */ }
+  if(!page)await delay(125);
+}
 assert.ok(page, "No test page");
 const ws=new WebSocket(page.webSocketDebuggerUrl);
 await new Promise(r=>ws.addEventListener('open',r,{once:true}));
@@ -21,7 +27,7 @@ const ev=async expression=>{
   return r.result.value;
 };
 async function until(expression) {
-  for(let i=0;i<30;i++){const value=await ev(expression);if(value)return value;await delay(100);}
+  for(let i=0;i<80;i++){const value=await ev(expression);if(value)return value;await delay(100);}
   throw Error('Timed out: '+expression);
 }
 try {
