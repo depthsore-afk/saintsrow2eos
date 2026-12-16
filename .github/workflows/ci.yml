@@ -1,0 +1,140 @@
+name: Ultor Relay Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    secrets:
+      EOS_PRODUCT_ID:
+        required: true
+      EOS_SANDBOX_ID:
+        required: true
+      EOS_DEPLOYMENT_ID:
+        required: true
+      EOS_CLIENT_ID:
+        required: true
+      EOS_CLIENT_SECRET:
+        required: true
+    inputs:
+      publish:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  interface:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Check both languages and connection controls
+        run: |
+          npm --prefix apps/launcher ci
+          npm --prefix apps/launcher run build
+          CHROMIUM=google-chrome sh tests/tauri-ui.sh
+  packets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify network invariants
+        run: |
+          for test in native/tunnel/handshake-test.c native/tunnel/packet-test.c native/sr2-hook/test.c; do
+            cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all "$test" -o "$RUNNER_TEMP/test"
+            "$RUNNER_TEMP/test"
+          done
+      - uses: actions/checkout@v6
+        with:
+          repository: EOS-Contrib/eos_plugin_for_unity
+          ref: eaf836e2c7c2484e648f74603c31ea94f02847c8
+          sparse-checkout: lib/NativeCode/third_party/eos_sdk/include
+          path: sdk
+          persist-credentials: false
+      - run: EOS_INCLUDE=sdk/lib/NativeCode/third_party/eos_sdk/include sh tests/bridge-sim/run.sh
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      ULTOR_PACKAGE: 1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build native x86 and x64
+        run: ./third_party/stage.ps1
+      - name: Compile worker
+        run: |
+          cargo test --locked --release --manifest-path native/worker/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release --manifest-path native/worker/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item native/worker/target/release/ultor-worker.exe apps/launcher/src-tauri/runtime
+      - name: Build frontend
+        working-directory: apps/launcher
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+      - name: Check and test launcher without credentials
+        working-directory: apps/launcher/src-tauri
+        run: |
+          cargo check --locked --release --features custom-protocol
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --release --features custom-protocol
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Contributor build
+        if: ${{ !inputs.publish }}
+        working-directory: apps/launcher/src-tauri
+        run: cargo build --locked --release --features custom-protocol
+      - name: Trusted release build
+        if: ${{ inputs.publish && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'depthsore-afk/saintsrow2eos' }}
+        working-directory: apps/launcher/src-tauri
+        env:
+          EOS_PRODUCT_ID: ${{ secrets.EOS_PRODUCT_ID }}
+          EOS_SANDBOX_ID: ${{ secrets.EOS_SANDBOX_ID }}
+          EOS_DEPLOYMENT_ID: ${{ secrets.EOS_DEPLOYMENT_ID }}
+          EOS_CLIENT_ID: ${{ secrets.EOS_CLIENT_ID }}
+          EOS_CLIENT_SECRET: ${{ secrets.EOS_CLIENT_SECRET }}
+        run: |
+          foreach ($key in @('EOS_PRODUCT_ID','EOS_SANDBOX_ID','EOS_DEPLOYMENT_ID','EOS_CLIENT_ID','EOS_CLIENT_SECRET')) {
+            if ([Environment]::GetEnvironmentVariable($key) -notmatch '^[!-~]{1,254}$') { throw 'Incomplete release configuration' }
+          }
+          cargo build --locked --release --features custom-protocol
+      - name: Create installer
+        working-directory: apps/launcher
+        run: npx --no-install tauri bundle --bundles nsis
+      - name: Verify and stage packages
+        run: |
+          $base = 'apps/launcher/src-tauri'
+          New-Item -ItemType Directory package,artifacts | Out-Null
+          Copy-Item "$base/target/release/ultor-relay.exe" package/Ultor-Relay.exe
+          New-Item -ItemType Directory package/runtime | Out-Null
+          $config = Get-Content "$base/tauri.conf.json" -Raw | ConvertFrom-Json
+          foreach ($resource in $config.bundle.resources) {
+            Copy-Item -LiteralPath "$base/$resource" -Destination "package/$resource"
+          }
+          foreach ($file in @('SR2-EOS-LAN.asi','loader.dll','ultor-tunnel.exe','ultor-worker.exe','msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','wintun.dll','EOSSDK-Win64-Shipping.dll','THIRD_PARTY_NOTICES.md','ASI-Loader-LICENSE.txt','Wintun-LICENSE.txt')) {
+            if (!(Test-Path "package/runtime/$file" -PathType Leaf)) { throw "Missing resource $file" }
+          }
+          Copy-Item "$base/target/release/bundle/nsis/*.exe" artifacts/Ultor-Relay-Setup.exe
+          if (Get-ChildItem package -Recurse -Include eos.ini,.env) { throw 'Unexpected local files' }
+          Compress-Archive -Path package/* -DestinationPath artifacts/Ultor-Relay-Portable.zip
+          ./apps/launcher/smoke.ps1 -Executable ./package/Ultor-Relay.exe
+          Push-Location package/runtime
+          $msg = & ./ultor-tunnel.exe id 2>&1
+          if ($LASTEXITCODE -ne 2 -or "$msg" -notmatch 'Missing or invalid') { throw 'Bridge smoke test failed' }
+          Pop-Location
+          exit 0
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Ultor-Relay
+          path: artifacts/*
+          if-no-files-found: error

@@ -1,0 +1,88 @@
+@import "tailwindcss";
+:root{font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;color:#232428;background:#f5f5f6;color-scheme:light;font-synthesis:none;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh}
+main{width:min(90%,1040px);margin:auto;padding:26px 0 40px}
+button,input,summary{font:inherit}
+button,summary{cursor:pointer;user-select:none}
+button{display:inline-flex;align-items:center;justify-content:center;gap:9px;background:#ebebed;border:1px solid #e0e0e3;border-radius:11px;padding:0 18px;min-height:43px;color:#2d2e32;font-size:14px;font-weight:600;transition:transform .17s ease,background .17s ease,box-shadow .2s}
+button:not(:disabled):hover{transform:translateY(-1px);background:#dedfe2}
+button:active:not(:disabled){transform:scale(.98)}
+button:disabled{cursor:default;color:#83848b}
+button:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid #676974;outline-offset:3px}
+button svg,summary svg,.line svg{width:18px;height:18px;stroke-width:1.8;flex-shrink:0}
+header,nav,.brand,.row,.line,summary,.state,.check,.code,.note{display:flex;align-items:center}
+header,.row,.code,.note{justify-content:space-between}
+header{padding:0 0 20px;border-bottom:1px solid #dfdfe2}
+.brand{gap:11px;font-size:18px;font-weight:690;letter-spacing:-.65px}
+.brand img{border-radius:9px}
+nav{gap:6px}
+.plain,.square{border:0;min-height:37px;padding:0 10px;background:transparent}
+.plain{color:#53545b;font-size:13px}
+.square{background:#efeff1}
+article{max-width:576px;margin:clamp(36px,8vh,92px) auto 0}
+.hero{position:relative;display:flex;align-items:center;justify-content:space-between}
+.signal{position:absolute;right:-5px;top:-9px;width:180px;stroke:#a9aab2;fill:none;stroke-width:.9}
+.signal g{transform-origin:center;animation:drift 8s ease-in-out infinite alternate}
+.signal g:nth-child(odd){animation-delay:-4s}
+.packet{animation:travel 3s ease-in-out infinite alternate}
+.live .packet{animation-duration:1.2s}
+small{font-size:11px;text-transform:uppercase;letter-spacing:2.3px;font-weight:650;color:#72737b}
+h1{font-size:clamp(32px,5vw,42px);letter-spacing:-.055em;line-height:1.12;font-weight:640;margin:9px 0 0;animation:enter .32s both}
+h2{font-size:24px;font-weight:620;letter-spacing:-.04em}
+.hero>div{max-width:70%}
+p{color:#5f6068;line-height:1.55;font-size:14px;margin:0}
+.intro{margin:14px 0 26px;font-size:15px}
+.content,.diagnostics,dialog{background:white;border:1px solid #dfdfe2;border-radius:21px;box-shadow:0 12px 28px -18px #1c1e2626,0 2px 4px #00000004}
+.content{padding:28px;animation:enter .35s cubic-bezier(.2,.75,.3,1) both}
+.primary{background:linear-gradient(#37383d,#25262a);color:white;min-height:52px;width:100%;font-size:15px;border:1px solid #26272b;box-shadow:0 3px 6px #14151417,inset 0 1px #ffffff1a}
+.primary:not(:disabled):hover{background:#1d1f23;box-shadow:0 5px 14px #14151426}
+.primary:disabled{background:#ececee;border-color:#e3e3e5;box-shadow:none}
+.or{display:flex;gap:16px;align-items:center;color:#85868f;font-size:13px;margin:21px 0}
+.or:before,.or:after{content:"";height:1px;flex:1;background:#e6e6e9}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:9px}
+.line,.row,.check,.note{gap:11px}
+input[type=checkbox]{height:17px;width:17px;accent-color:#25262a;flex-shrink:0}
+#invite{flex:1;min-width:0;background:#f9f9fa;border:1px solid #dadadd;box-shadow:inset 0 1px 2px #00000003;min-height:48px;border-radius:11px;padding:0 14px;font:16px Consolas,monospace;text-transform:uppercase;letter-spacing:1.1px}
+#invite::placeholder{color:#91929a}
+form button{min-height:48px;padding-inline:23px}
+form .primary{margin-top:12px}
+.session{display:grid;gap:18px}
+.session .line{justify-content:center;font-weight:550}
+.code strong{font:600 clamp(23px,4vw,30px) Consolas,monospace;letter-spacing:.04em;user-select:all}
+code{user-select:all;font-size:13px;overflow-wrap:anywhere}
+.note,.locate,.check,.content>p,.content>.line{margin-bottom:18px}
+.note{font-size:14px;color:#55565d}
+.locate{width:100%}
+.diagnostics{margin:16px 0 0;border-radius:15px;background:#f9f9fa;box-shadow:none}
+summary{padding:17px 20px;gap:10px;font-size:14px;font-weight:575;list-style:none}
+summary::-webkit-details-marker{display:none}
+.state{gap:8px;margin-left:auto;color:#62636b;font-weight:450;font-size:13px}
+i{display:block;width:7px;height:7px;border-radius:50%;background:#777981;box-shadow:0 0 0 3px #888b9419}
+i.ready{background:#25815c;box-shadow:0 0 0 3px #2784581a}
+.chevron{transition:transform .22s}
+details[open]>summary .chevron{transform:rotate(180deg)}
+.details{padding:0 20px 21px;animation:enter .2s ease}
+dl{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;border-block:1px solid #dfdfe2;padding:16px 0}
+dt,dd{font-size:13px}
+dt{color:#676970}
+dd{font-weight:600;margin-top:4px}
+.details p,dialog p{margin:13px 0}
+[role=alert]{margin-top:14px;font-size:14px;background:#f6eeee;padding:12px 14px;border-radius:10px;color:#784040}
+dialog{width:min(480px,92vw);max-height:90vh;margin:auto;padding:22px 26px;font-size:14px;color:inherit}
+dialog[open]{animation:enter .2s ease}
+dialog::backdrop{background:#191b224a;backdrop-filter:blur(5px)}
+dialog>div,dialog>details{padding:15px 0;border-bottom:1px solid #ebebed}
+dialog>div:first-child{padding-top:0}
+dialog>details{padding-bottom:0;border:0}
+dialog summary{justify-content:space-between;padding:6px 0}
+dialog .check{margin:18px 0 4px}
+.path{overflow-wrap:anywhere;font-family:Consolas,monospace;font-size:13px}
+.spin{animation:spin .85s linear infinite}
+@keyframes enter{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
+@keyframes drift{to{transform:scale(.94) rotate(4deg)}}
+@keyframes travel{0%,10%{transform:translateX(0)}90%,100%{transform:translateX(76px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:640px){.signal{width:132px;top:0}.content{padding:20px}.state{font-size:12px}form button{padding-inline:14px}}
+@media(max-width:480px){.signal{display:none}.hero>div{max-width:100%}.state{display:none}summary .chevron{margin-left:auto}dl{grid-template-columns:repeat(2,1fr)}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

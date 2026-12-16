@@ -1,0 +1,19 @@
+[package]
+name = "ultor-relay"
+version = "1.0.0"
+edition = "2021"
+build = "build.rs"
+
+[dependencies]
+ultor-worker = {path = "../../../native/worker"}
+serde_json = "1"
+tauri = "2"
+serde = {version = "1", features = ["derive"]}
+rfd = {version = "0.15", default-features = false}
+tempfile = "3"
+
+[build-dependencies]
+tauri-build = "2"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

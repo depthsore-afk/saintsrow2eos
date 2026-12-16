@@ -1,0 +1,61 @@
+{
+  "productName": "Ultor Relay",
+  "version": "1.0.0",
+  "identifier": "io.github.depthsore.ultorrelay",
+  "build": {
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Ultor Relay · Loading",
+        "width": 900,
+        "height": 740,
+        "minWidth": 560,
+        "minHeight": 580
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'; object-src 'none'; base-uri 'none'",
+      "capabilities": []
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "resources": [
+      "runtime/ultor-worker.exe",
+      "runtime/ultor-tunnel.exe",
+      "runtime/SR2-EOS-LAN.asi",
+      "runtime/loader.dll",
+      "runtime/wintun.dll",
+      "runtime/EOSSDK-Win64-Shipping.dll",
+      "runtime/ASI-Loader-LICENSE.txt",
+      "runtime/Wintun-LICENSE.txt",
+      "runtime/THIRD_PARTY_NOTICES.md",
+      "runtime/msvcp140.dll",
+      "runtime/vcruntime140.dll",
+      "runtime/vcruntime140_1.dll"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "English",
+          "Russian"
+        ],
+        "displayLanguageSelector": true
+      }
+    }
+  }
+}
