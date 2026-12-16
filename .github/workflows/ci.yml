@@ -4,6 +4,17 @@ on:
     branches: ['**']
   pull_request:
   workflow_call:
+    secrets:
+      EOS_PRODUCT_ID:
+        required: true
+      EOS_SANDBOX_ID:
+        required: true
+      EOS_DEPLOYMENT_ID:
+        required: true
+      EOS_CLIENT_ID:
+        required: true
+      EOS_CLIENT_SECRET:
+        required: true
     inputs:
       publish:
         type: boolean
@@ -92,6 +103,9 @@ jobs:
           New-Item -ItemType Directory package,artifacts | Out-Null
           Copy-Item "$base/target/release/ultor-relay.exe" package/Ultor-Relay.exe
           Copy-Item "$base/runtime" package -Recurse
+          foreach ($file in @('SR2-EOS-LAN.asi','loader.dll','ultor-tunnel.exe','ultor-worker.exe','wintun.dll','EOSSDK-Win64-Shipping.dll','THIRD_PARTY_NOTICES.md','ASI-Loader-LICENSE.txt','Wintun-LICENSE.txt')) {
+            if (!(Test-Path "package/runtime/$file" -PathType Leaf)) { throw "Missing resource $file" }
+          }
           Copy-Item "$base/target/release/bundle/nsis/*.exe" artifacts/Ultor-Relay-Setup.exe
           if (Get-ChildItem package -Recurse -Include eos.ini,.env) { throw 'Unexpected local files' }
           Compress-Archive -Path package/* -DestinationPath artifacts/Ultor-Relay-Portable.zip

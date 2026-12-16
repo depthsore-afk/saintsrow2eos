@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $prefix = 'UltorRelay-' + $env:ULTOR_SIDE
 $names = @("$prefix-Game", "$prefix-Diagnostic")
 foreach ($name in $names) {
-    $old = Get-NetFirewallRule -Name $name -PolicyStore ActiveStore -ErrorAction SilentlyContinue
+    $old = Get-NetFirewallRule -Name $name -PolicyStore PersistentStore -ErrorAction SilentlyContinue
     if ($old -and $old.Group -eq 'Ultor Relay') { $old | Remove-NetFirewallRule }
 }
 if ($env:ULTOR_CLEAN -eq 'yes') { exit 0 }
@@ -19,7 +19,7 @@ $params = @{
   Action = 'Allow'
   InterfaceAlias = $adapter[0].InterfaceAlias
   RemoteAddress = $peer
-  PolicyStore = 'ActiveStore'
+  PolicyStore = 'PersistentStore'
   Enabled = 'True'
 }
 New-NetFirewallRule @params -Name $names[0] -DisplayName 'Ultor Relay - Saints Row 2' -Program $env:ULTOR_GAME | Out-Null

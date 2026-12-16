@@ -130,3 +130,30 @@ static int enter_room(unsigned side, const char *id)
     if (!stopping) fputs("Room expired\n", stderr);
     return 0;
 }
+
+/* While reconnecting, stop waiting for a departed lobby member. Never
+ * interrupt healthy P2P traffic just because lobby metadata is stale. */
+static int departed(ULONGLONG now, int connected)
+{
+    static ULONGLONG inspect, missing;
+    if (!member || connected) { missing = 0; return 0; }
+    if (now < inspect) return 0;
+    inspect = now + 2000;
+    EOS_Lobby_CopyLobbyDetailsHandleOptions copy = {EOS_LOBBY_COPYLOBBYDETAILSHANDLE_API_LATEST, room_id, local};
+    EOS_HLobbyDetails details = NULL;
+    EOS_EResult result = EOS_Lobby_CopyLobbyDetailsHandle(lobby, &copy, &details);
+    if (result == EOS_Success) {
+        int found = 0;
+        for (unsigned i = 0; i < 2; ++i) {
+            EOS_LobbyDetails_GetMemberByIndexOptions idx = {EOS_LOBBYDETAILS_GETMEMBERBYINDEX_API_LATEST, i};
+            if (EOS_LobbyDetails_GetMemberByIndex(details, &idx) == peer) found = 1;
+        }
+        EOS_LobbyDetails_Release(details);
+        if (found) { missing = 0; return 0; }
+    } else if (result != EOS_NotFound) {
+        missing = 0;
+        return 0;
+    }
+    if (!missing) missing = now;
+    return now - missing >= 16000;
+}

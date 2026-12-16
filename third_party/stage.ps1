@@ -36,7 +36,7 @@ $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vc = "$vs\VC\Auxiliary\Build\vcvarsall.bat"
 Push-Location $stage
 try {
-    $x86 = "call `"$vc`" x86 && cl /nologo /utf-8 /std:c11 /MT /O2 /LD `"$root/native/sr2-hook/discovery.c`" /link /OUT:`"$runtime/SR2-EOS-LAN.asi`" iphlpapi.lib ws2_32.lib"
+    $x86 = "call `"$vc`" x86 && cl /nologo /utf-8 /std:c11 /MT /O2 /LD `"$root/native/sr2-hook/discovery.c`" /link /IMPLIB:hook.lib /OUT:`"$runtime/SR2-EOS-LAN.asi`" iphlpapi.lib ws2_32.lib"
     cmd.exe /d /c $x86
     if ($LASTEXITCODE) { throw 'x86 hook build failed' }
     $src = "$root/native/tunnel"

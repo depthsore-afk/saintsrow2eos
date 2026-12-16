@@ -36,7 +36,7 @@ pub fn valid(exe: &Path) -> bool {
         return false;
     };
     let mut dos = [0; 64];
-    let mut pe = [0; 6];
+    let mut pe = [0; 24];
     f.read_exact(&mut dos).is_ok()
         && &dos[..2] == b"MZ"
         && f.seek(SeekFrom::Start(
@@ -44,7 +44,8 @@ pub fn valid(exe: &Path) -> bool {
         ))
         .is_ok()
         && f.read_exact(&mut pe).is_ok()
-        && pe == *b"PE\0\0\x4c\x01"
+        && pe[..6] == *b"PE\0\0\x4c\x01"
+        && u16::from_le_bytes([pe[22], pe[23]]) & 0x2002 == 2
 }
 fn libraries(vdf: &str) -> Vec<PathBuf> {
     vdf.lines()
@@ -221,6 +222,7 @@ pub fn deploy(exe: &Path, remove: bool, binding: bool) -> Result<(), String> {
     let dir = exe.parent().ok_or("game")?;
     let scripts = dir.join("scripts");
     let hook = dir.join(ASI);
+    let receipt = scripts.join("SR2-EOS-LAN.ultor-sha256");
     let backup = scripts.join("SR2-EOS-LAN.asi.ultor-backup");
     let loader = dir.join("d3d9.dll");
     let mark = dir.join("UltorRelay-loader.txt");
@@ -231,7 +233,7 @@ pub fn deploy(exe: &Path, remove: bool, binding: bool) -> Result<(), String> {
         .get(1)
         .is_some_and(|v| *v == b':')
         || exe.ancestors().any(|p| !plain(p))
-        || [&scripts, &hook, &backup, &loader, &mark, &ini]
+        || [&scripts, &hook, &receipt, &backup, &loader, &mark, &ini]
             .iter()
             .any(|p| !plain(p))
     {
@@ -242,14 +244,20 @@ pub fn deploy(exe: &Path, remove: bool, binding: bool) -> Result<(), String> {
         fs::metadata(p).is_ok_and(|m| m.len() < 1048576)
             && fs::read(p).is_ok_and(|v| OLD.contains(&hash(&v).as_str()))
     };
+    // Recognize previous builds by their installation receipt, never by filename alone.
+    let ours = fs::metadata(&hook).is_ok_and(|m| m.len() < 1048576)
+        && fs::read(&hook).is_ok_and(|v| equal(&receipt, hash(&v).as_bytes()));
+    if receipt.exists() && !ours && !equal(&receipt, hash(HOOK).as_bytes()) {
+        return Err("foreign".into());
+    }
     if remove {
-        if equal(&hook, HOOK) {
+        if equal(&hook, HOOK) || ours || known(&hook) {
             fs::remove_file(&hook).map_err(io)?;
-            if known(&backup) {
-                fs::rename(&backup, &hook).map_err(io)?;
-            }
         } else if hook.exists() {
             return Err("foreign".into());
+        }
+        if receipt.exists() {
+            fs::remove_file(&receipt).map_err(io)?;
         }
         if equal(&mark, b"Ultor Relay v1") && equal(&loader, LOADER) {
             fs::remove_file(loader).map_err(io)?;
@@ -261,14 +269,17 @@ pub fn deploy(exe: &Path, remove: bool, binding: bool) -> Result<(), String> {
     if !equal(&hook, HOOK) {
         let existing = hook.exists();
         if existing {
-            if !known(&hook) {
+            if !ours && !known(&hook) {
                 return Err("foreign".into());
             }
-            if !backup.exists() {
+            if !ours && !backup.exists() {
                 write(&backup, &fs::read(&hook).map_err(io)?, false).map_err(io)?;
             }
         }
         write(&hook, HOOK, existing).map_err(io)?;
+    }
+    if !equal(&receipt, hash(HOOK).as_bytes()) {
+        write(&receipt, hash(HOOK).as_bytes(), receipt.exists()).map_err(io)?;
     }
     if ![
         "d3d9.dll",
@@ -332,5 +343,52 @@ mod tests {
                 PathBuf::from(r"E:\SteamLibrary")
             ]
         )
+    }
+
+    #[test]
+    fn upgrade_preserves_graphics_and_foreign_mods() {
+        if HOOK.is_empty() || LOADER.is_empty() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let mut image = [0u8; 88];
+        image[..2].copy_from_slice(b"MZ");
+        image[60] = 64;
+        image[64..70].copy_from_slice(b"PE\0\0\x4c\x01");
+        let exe = p.join("SR2_pc.exe");
+        fs::write(&exe, image).unwrap();
+        assert!(!valid(&exe));
+        image[86] = 2;
+        fs::write(&exe, image).unwrap();
+        let ini = p.join("juiced.ini");
+        let original = b"[Multiplayer]\r\nFixNetworkBinding=0\r\nOther=42\r\n";
+        fs::write(&ini, original).unwrap();
+        let dxvk = p.join("d3d9.dll");
+        fs::write(&dxvk, b"dxvk").unwrap();
+        deploy(&exe, false, false).unwrap();
+        assert!(installed(&exe) && needs_binding(&exe));
+        assert!(equal(&ini, original));
+        let hook = p.join(ASI);
+        fs::write(&hook, b"previous").unwrap();
+        assert_eq!(deploy(&exe, false, false).unwrap_err(), "foreign");
+        assert_eq!(deploy(&exe, true, false).unwrap_err(), "foreign");
+        assert!(equal(&hook, b"previous"));
+        fs::write(
+            p.join(r"scripts\SR2-EOS-LAN.ultor-sha256"),
+            hash(b"previous"),
+        )
+        .unwrap();
+        deploy(&exe, false, true).unwrap();
+        assert!(installed(&exe) && !needs_binding(&exe));
+        assert!(equal(&p.join("juiced.ini.ultor-backup"), original));
+        assert!(fs::read_to_string(&ini).unwrap().contains("Other=42"));
+        deploy(&exe, true, false).unwrap();
+        assert!(!hook.exists() && equal(&dxvk, b"dxvk"));
+        fs::remove_file(&dxvk).unwrap();
+        deploy(&exe, false, false).unwrap();
+        assert!(equal(&dxvk, LOADER));
+        deploy(&exe, true, false).unwrap();
+        assert!(!dxvk.exists());
     }
 }

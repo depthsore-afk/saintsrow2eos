@@ -283,6 +283,13 @@ static int pair(Tunnel *t, unsigned side)
             retry_at = now + 45000;
             assembly.pending = 0;
         }
+#ifdef _WIN32
+        if (departed(now, connected)) {
+            fputs("Room expired\n", stderr);
+            failed = 1;
+            break;
+        }
+#endif
         if (!ids.request) {
             if (now < bind_at) { Sleep(10); continue; }
             if (!listen_for_peer(&ids)) {
@@ -441,7 +448,7 @@ int main(int argc, char **argv)
         }
     }
     EOS_InitializeOptions init = { .ApiVersion = EOS_INITIALIZE_API_LATEST,
-        .ProductName = "SR2 LAN Companion", .ProductVersion = "0.1" };
+        .ProductName = "Ultor Relay", .ProductVersion = "1.0.0" };
     if (!check("EOS initialization", EOS_Initialize(&init))) return 1;
     EOS_Platform_Options options = { .ApiVersion = EOS_PLATFORM_OPTIONS_API_LATEST,
         .ProductId = values[0], .SandboxId = values[1], .DeploymentId = values[2],
